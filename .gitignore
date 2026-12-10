@@ -14,9 +14,9 @@ coverage.xml
 htmlcov/
 
 # Data and run artefacts (raw datasets are never committed; see README)
-data/
-runs/
-outputs/
+/data/
+/runs/
+/outputs/
 *.pkl
 *.npz
 *.pt
