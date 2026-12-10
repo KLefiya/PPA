@@ -8,8 +8,9 @@
 #SBATCH --time=03:00:00
 #SBATCH --output=logs/%x_%j.out
 set -euo pipefail
-source "${VENV:-$HOME/venvs/ppa}/bin/activate"
 cd "$SLURM_SUBMIT_DIR"
+# shellcheck disable=SC1091
+source jobs/myriad/env.sh
 
 python scripts/prepare_wm811k.py --raw data/raw/LSWMD.pkl --out data/processed
 python scripts/make_splits.py --data data/processed/wm811k_pad64.npz --out data/splits

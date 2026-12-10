@@ -8,7 +8,7 @@ job asks for one GPU and no node type, so it can start on any free V100 or A100.
 ```bash
 ssh <ucl-id>@myriad-ng.rc.ucl.ac.uk
 git clone https://github.com/KLefiya/PPA.git && cd PPA
-bash jobs/myriad/setup_env.sh          # uv + Python 3.12 venv in ~/venvs/ppa
+bash jobs/myriad/setup_env.sh          # python/3.11.6 module + virtualenv in ~/venvs/ppa
 mkdir -p data/raw logs
 # copy LSWMD.pkl into data/raw/ (see docs/data.md for where to get it)
 ```
@@ -40,7 +40,7 @@ runs are skipped and unfinished ones resume. To cap how many run at once, use
 ## 4. Results
 
 ```bash
-source ~/venvs/ppa/bin/activate
+source jobs/myriad/env.sh
 cat runs/classical/lgbm_pattern/summary.md runs/classical/lgbm_shortcut/summary.md
 python scripts/summarise_cnn.py runs/cnn > runs/cnn/summary.md
 ```
@@ -50,6 +50,11 @@ two classical `results.json` files and `runs/cnn/summary.md`; they are small and
 contain no raw data.
 
 ## Notes
+
+- **Environment:** following UCL's *Installing Software* guide, the venv is built on
+  the centrally provided `python/3.11.6` module (new `ucl-stack/2026-07`), and every
+  job loads the same module before activating it via `jobs/myriad/env.sh`. If the
+  module names change, set `PPA_STACK_MODULES` / `PPA_PYTHON_MODULE`.
 
 - **Old (SGE) half of Myriad:** the same commands work inside an SGE script with
   `#$ -l gpu=1`, `#$ -l h_rt=4:00:00`, `#$ -l mem=24G`, `#$ -t 1-49` and
