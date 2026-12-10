@@ -27,7 +27,7 @@ src/reliable_adc/   library code (data, splits, features, models, metrics)
 configs/            experiment configs (YAML, composable with `base:`)
 scripts/            command-line entry points
 jobs/               cluster job scripts (UCL Myriad, single GPU)
-docs/               design notes, decisions and failure analyses
+docs/               design notes, decisions and failure analyses (start with docs/data.md)
 tests/              unit tests (synthetic data only; no dataset needed)
 ```
 
