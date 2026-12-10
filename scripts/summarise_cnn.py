@@ -1,4 +1,4 @@
-"""Collect finished CNN runs into one table per loss.
+"""Collect finished CNN runs into one table per model, loss and input data.
 
 Usage:
     python scripts/summarise_cnn.py runs/cnn > runs/cnn/summary.md
@@ -24,7 +24,8 @@ def main(argv: list[str] | None = None) -> None:
     groups: dict[str, list[dict[str, object]]] = defaultdict(list)
     for metrics_path in sorted(args.root.glob("*/metrics.json")):
         cfg = yaml.safe_load((metrics_path.parent / "config.yaml").read_text())
-        key = f"{cfg['model']['arch']} / {cfg['loss']['name']}"
+        data = Path(cfg["data"]["path"]).stem
+        key = f"{cfg['model']['arch']} / {cfg['loss']['name']} / {data}"
         groups[key].append(
             {"scheme": cfg["split"]["scheme"], "metrics": json.loads(metrics_path.read_text())}
         )
