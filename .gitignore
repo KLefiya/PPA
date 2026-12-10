@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Data and run artefacts (raw datasets are never committed; see README)
+/data/
+/runs/
+/outputs/
+*.pkl
+*.npz
+*.pt
+*.onnx
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
