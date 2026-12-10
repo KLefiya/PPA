@@ -48,18 +48,25 @@ def fit_predict(
             n_jobs=n_jobs,
             verbose=-1,
         )
-        # LightGBM >= 4.7 renamed eval_set to eval_X / eval_y.
-        if "eval_X" in inspect.signature(clf.fit).parameters:
-            eval_kwargs: dict[str, Any] = {"eval_X": (x_val,), "eval_y": (y_val,)}
+        # LightGBM's label encoder is fitted on y_train and rejects unseen labels in the
+        # eval set. A lot-grouped fold can put every training-pool wafer of a rare class
+        # into validation, so early stopping uses only validation rows of seen classes.
+        seen = np.isin(y_val, np.unique(y_train))
+        fit_kwargs: dict[str, Any] = {}
+        if seen.any():
+            fit_kwargs["callbacks"] = [lgb.early_stopping(100, verbose=False)]
+            # LightGBM >= 4.7 renamed eval_set to eval_X / eval_y.
+            if "eval_X" in inspect.signature(clf.fit).parameters:
+                fit_kwargs.update(eval_X=(x_val[seen],), eval_y=(y_val[seen],))
+            else:
+                fit_kwargs["eval_set"] = [(x_val[seen], y_val[seen])]
         else:
-            eval_kwargs = {"eval_set": [(x_val, y_val)]}
-        clf.fit(
-            x_train,
-            y_train,
-            callbacks=[lgb.early_stopping(100, verbose=False)],
-            **eval_kwargs,
-        )
-        info: dict[str, Any] = {"best_iteration": int(clf.best_iteration_ or clf.n_estimators)}
+            clf.set_params(n_estimators=500)
+        clf.fit(x_train, y_train, **fit_kwargs)
+        info: dict[str, Any] = {
+            "best_iteration": int(clf.best_iteration_ or clf.get_params()["n_estimators"]),
+            "val_rows_dropped_for_early_stopping": int((~seen).sum()),
+        }
         classes = clf.classes_
     elif model == "logreg":
         clf = make_pipeline(

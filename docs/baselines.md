@@ -16,7 +16,9 @@ Features (`reliable_adc/features.py`), computed on the resized map:
 | `geometry` | 7 | largest connected failure region: area, perimeter, axis lengths, eccentricity, solidity; region count |
 
 LightGBM uses balanced class weights and early-stops on the validation part of each
-split. Features are cached next to the arrays file (`*.features_<group>.npy`); the
+split. Features are cached next to the arrays file (`*.features_<group>.npz`, with
+the identity of the data they were computed from, so a rebuilt arrays file never
+reuses stale features); the
 first extraction over the 172k labelled maps takes a few minutes on 8 cores.
 
 Deviations from the original paper, all deliberate:
