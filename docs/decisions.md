@@ -1,0 +1,69 @@
+# Decision log
+
+Short records of choices that change results, with the alternative that was
+rejected and why. New entries go at the bottom.
+
+## M1-1 Canonical cache instead of reading the pickle everywhere
+
+**Decision:** convert `LSWMD.pkl` once into a pandas-free `.npz`.
+**Alternative:** read the pickle in every script.
+**Why:** the pickle only loads with some pandas versions; tying every experiment to
+one pandas version would make the cluster environment fragile. The cache also
+loads faster.
+
+## M1-2 Duplicate policy
+
+**Decision:** drop conflicting-label groups; drop test copies of cross-split
+duplicates; keep same-split duplicates.
+**Alternative:** drop every duplicate.
+**Why:** identical defect-free maps of one product are real, distinct wafers.
+Removing them would shrink `none` for no reason. Only duplicates that leak across
+the official split or carry contradictory labels bias the evaluation.
+
+## M1-3 Keep two resize strategies
+
+**Decision:** produce both `stretch` and `pad` at 64x64 and ablate on S2.
+**Alternative:** pick one.
+**Why:** stretching changes the shape of Scratch and Loc patterns on non-square
+layouts; padding wastes resolution. Which matters more is an empirical question,
+and both are cheap.
+
+## M1-4 Lot-level bootstrap for confidence intervals
+
+**Decision:** resample lots, not wafers.
+**Alternative:** wafer-level bootstrap.
+**Why:** wafers in a lot are correlated, so wafer-level intervals are too narrow.
+A unit test shows the difference on synthetic data with lot effects.
+
+## M1-5 Validation sets follow the split scheme
+
+**Decision:** in S2/S3 the validation slice is carved by lot from the training
+lots.
+**Alternative:** a random validation slice.
+**Why:** early stopping and model selection on wafers whose sister wafers are in the
+training set would pick models that are good at recognising lots. That is the
+leakage S2/S3 exist to remove.
+
+## M1-6 No resampling for class imbalance
+
+**Decision:** handle imbalance through the loss (weighted CE, focal,
+logit-adjusted), not by oversampling.
+**Alternative:** class-balanced sampling.
+**Why:** M2 needs predicted probabilities that mean something. Oversampling shifts
+the implied class prior, so every model would need prior correction before
+calibration could be compared. Logit adjustment changes only the training
+objective; at test time the logits are used as is.
+
+## M1-7 D4 augmentation only
+
+**Decision:** rotations by 90 degrees and flips; no translation, crop or scale.
+**Why:** Edge-Loc and Loc differ only in distance from the centre. Any transform
+that moves dies radially can turn one class into the other.
+
+## M1-8 Single-GPU, resumable jobs
+
+**Decision:** every run is one GPU; it checkpoints each epoch and skips itself
+when finished.
+**Why:** single-GPU jobs can start on any free Myriad GPU node, while 4-GPU jobs
+wait for a whole node. Resumable runs make pre-emption and time limits harmless:
+resubmitting the same array is always safe.
