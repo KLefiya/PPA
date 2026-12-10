@@ -190,12 +190,15 @@ def from_dataframe(df: pd.DataFrame) -> WaferTable:
     if missing:
         raise KeyError(f"LSWMD frame is missing columns: {sorted(missing)}")
 
-    maps = [np.ascontiguousarray(m, dtype=np.uint8) for m in df["waferMap"]]
-    for i, m in enumerate(maps):
+    maps = []
+    for i, raw in enumerate(df["waferMap"]):
+        m = np.asarray(raw)
         if m.ndim != 2:
             raise ValueError(f"wafer {i}: expected a 2-D map, got shape {m.shape}")
-        if (m > 2).any():
+        # Validate before casting: a cast to uint8 would turn 1.5 into 1 and 256 into 0.
+        if not np.isin(m, (0, 1, 2)).all():
             raise ValueError(f"wafer {i}: map values must be in {{0, 1, 2}}")
+        maps.append(np.ascontiguousarray(m, dtype=np.uint8))
 
     failure = [_unwrap(v) for v in df["failureType"]]
     unknown = sorted({f for f in failure if f and f not in CLASS_TO_INDEX})

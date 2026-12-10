@@ -83,3 +83,12 @@ def test_published_check_flags_mismatches(fake_lswmd: pd.DataFrame):
     assert any(p.startswith("total") for p in problems)
     exact = {**EXPECTED_COUNTS, "lots": 1}
     assert check_against_published(exact) == []
+
+
+@pytest.mark.parametrize("bad_value", [1.5, 256, -1])
+def test_invalid_values_rejected_before_uint8_cast(fake_lswmd: pd.DataFrame, bad_value):
+    bad = fake_lswmd.at[0, "waferMap"].astype(np.float64 if bad_value == 1.5 else np.int64)
+    bad[0, 0] = bad_value
+    fake_lswmd.at[0, "waferMap"] = bad
+    with pytest.raises(ValueError, match="values"):
+        from_dataframe(fake_lswmd)
