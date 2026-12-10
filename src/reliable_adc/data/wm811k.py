@@ -144,7 +144,10 @@ class _LegacyUnpickler(pickle.Unpickler):
         if name in _REMOVED_INDEX_CLASSES and module.startswith("pandas"):
             return pd.Index
         module = _LEGACY_MODULES.get(module, module)
-        return getattr(importlib.import_module(module), name)
+        # Defer to the base class: it applies Python 2 -> 3 renames (``__builtin__`` ->
+        # ``builtins``, ``copy_reg`` -> ``copyreg``, ...) when fix_imports is on.
+        # LSWMD.pkl was written by Python 2, so bypassing it breaks unpickling.
+        return super().find_class(module, name)
 
 
 def read_lswmd(path: str | Path) -> pd.DataFrame:
@@ -161,7 +164,7 @@ def read_lswmd(path: str | Path) -> pd.DataFrame:
         sys.modules.setdefault("pandas.indexes", importlib.import_module("pandas.core.indexes"))
         try:
             with path.open("rb") as f:
-                df = _LegacyUnpickler(f, encoding="latin1").load()
+                df = _LegacyUnpickler(f, encoding="latin1", fix_imports=True).load()
         except Exception as second_error:
             raise RuntimeError(
                 f"Could not unpickle {path} with pandas {pd.__version__}. Convert it once "
