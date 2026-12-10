@@ -16,6 +16,7 @@ Writes, under --out: test predictions per fold (``preds/<scheme>_fold<k>.npz``),
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import time
@@ -34,22 +35,42 @@ from reliable_adc.splits import SCHEMES, fingerprint, load_splits
 log = logging.getLogger("run_classical")
 
 
+def arrays_identity(arrays: WaferArrays) -> str:
+    """Hash of the rows and the resized maps, so a cache never outlives its data."""
+    h = hashlib.blake2b(digest_size=16)
+    h.update(np.ascontiguousarray(arrays.source_index, dtype=np.int64).tobytes())
+    h.update(np.asarray(arrays.x.shape, dtype=np.int64).tobytes())
+    h.update(np.ascontiguousarray(arrays.x).tobytes())
+    return h.hexdigest()
+
+
 def load_or_extract(
     arrays: WaferArrays, data_path: Path, groups: list[str], n_jobs: int
-) -> np.ndarray:
-    """Features are cached next to the arrays file, keyed by group."""
-    blocks = []
+) -> tuple[np.ndarray, list[str]]:
+    """Return features and column names, in the order of ``groups``.
+
+    Each group is cached next to the arrays file together with the identity of the
+    data it was computed from; a cache built for different data is recomputed.
+    """
+    identity = arrays_identity(arrays)
+    blocks, names = [], []
     for g in groups:
-        cache = data_path.with_name(f"{data_path.stem}.features_{g}.npy")
+        cache = data_path.with_name(f"{data_path.stem}.features_{g}.npz")
+        block = None
         if cache.exists():
-            block = np.load(cache)
-        else:
+            with np.load(cache, allow_pickle=False) as z:
+                if str(z["identity"]) == identity:
+                    block = z["features"]
+                else:
+                    log.warning("%s was built for different data; recomputing", cache)
+        if block is None:
             t0 = time.time()
             block = extract_features(arrays, [g], n_jobs=n_jobs)
-            np.save(cache, block)
+            np.savez(cache, features=block, identity=np.asarray(identity))
             log.info("extracted %s features in %.0fs -> %s", g, time.time() - t0, cache)
         blocks.append(block)
-    return np.hstack(blocks)
+        names += feature_names([g])
+    return np.hstack(blocks), names
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -67,7 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     arrays = WaferArrays.load(args.data)
-    x = load_or_extract(arrays, args.data, args.features, args.n_jobs)
+    x, names = load_or_extract(arrays, args.data, args.features, args.n_jobs)
     log.info("feature matrix %s (%s)", x.shape, ", ".join(args.features))
     fp = fingerprint(arrays.source_index)
     k = len(CLASSES)
@@ -118,7 +139,7 @@ def main(argv: list[str] | None = None) -> None:
     summary = aggregate(records)
     results = {
         "args": {k_: str(v) for k_, v in vars(args).items()},
-        "features": feature_names(args.features),
+        "features": names,
         "data_fingerprint": fp,
         "summary": summary,
         "folds": records,

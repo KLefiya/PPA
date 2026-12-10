@@ -137,3 +137,19 @@ def test_train_end_to_end_with_resume(tmp_path: Path):
 
     summary = _script("summarise_cnn")
     summary.main([str(tmp_path / "runs")])
+
+
+def test_summary_separates_resize_variants(tmp_path: Path, capsys):
+    for name, data in (("a", "wm811k_pad64.npz"), ("b", "wm811k_stretch64.npz")):
+        run = tmp_path / name
+        run.mkdir()
+        (run / "config.yaml").write_text(
+            f"data: {{path: data/processed/{data}}}\nmodel: {{arch: resnet18}}\n"
+            "loss: {name: ce}\nsplit: {scheme: lot, fold: 0}\n"
+        )
+        metrics = {"macro_f1": 0.5, "balanced_accuracy": 0.5, "accuracy": 0.9, "ece": 0.1, "nll": 1}
+        (run / "metrics.json").write_text(json.dumps(metrics))
+    _script("summarise_cnn").main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "resnet18 / ce / wm811k_pad64" in out
+    assert "resnet18 / ce / wm811k_stretch64" in out

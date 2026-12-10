@@ -68,14 +68,25 @@ def _parse_value(raw: str) -> Any:
     """Parse an override value as YAML, also accepting ``1e-4``-style floats.
 
     PyYAML follows YAML 1.1, which reads ``3e-4`` (no decimal point) as a string.
+    Only *plain* (unquoted, untagged) scalars get the float fallback, so an explicit
+    string such as ``name="3e-4"`` or ``name=!!str 00123`` stays a string.
     """
     value = yaml.safe_load(raw)
-    if isinstance(value, str):
+    if isinstance(value, str) and _is_plain_untagged_scalar(raw):
         try:
             return float(value)
         except ValueError:
             return value
     return value
+
+
+def _is_plain_untagged_scalar(raw: str) -> bool:
+    node = yaml.compose(raw)
+    return (
+        isinstance(node, yaml.ScalarNode)
+        and node.style is None
+        and not raw.lstrip().startswith("!")
+    )
 
 
 def config_hash(cfg: Mapping[str, Any], length: int = 8) -> str:
