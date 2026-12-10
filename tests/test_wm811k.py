@@ -1,3 +1,6 @@
+import copyreg
+import io
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +11,7 @@ from reliable_adc.data.wm811k import (
     CLASSES,
     EXPECTED_COUNTS,
     UNLABELLED,
+    _LegacyUnpickler,
     _unwrap,
     check_against_published,
     from_dataframe,
@@ -92,3 +96,20 @@ def test_invalid_values_rejected_before_uint8_cast(fake_lswmd: pd.DataFrame, bad
     fake_lswmd.at[0, "waferMap"] = bad
     with pytest.raises(ValueError, match="values"):
         from_dataframe(fake_lswmd)
+
+
+def test_legacy_unpickler_maps_python2_and_old_pandas_modules():
+    u = _LegacyUnpickler(io.BytesIO(b""), encoding="latin1", fix_imports=True)
+    assert u.find_class("__builtin__", "object") is object
+    assert u.find_class("copy_reg", "_reconstructor") is copyreg._reconstructor
+    assert u.find_class("pandas.indexes.numeric", "Int64Index") is pd.Index
+    assert callable(u.find_class("pandas.indexes.base", "_new_Index"))
+
+
+def test_legacy_unpickler_loads_python2_style_pickle(fake_lswmd: pd.DataFrame):
+    """Protocol-2 pickles name Python 2 modules (``__builtin__``, ``copy_reg``), as
+    LSWMD.pkl does; the legacy unpickler must translate them."""
+    payload = pickle.dumps(fake_lswmd, protocol=2, fix_imports=True)
+    assert b"__builtin__" in payload or b"copy_reg" in payload
+    df = _LegacyUnpickler(io.BytesIO(payload), encoding="latin1", fix_imports=True).load()
+    assert len(df) == len(fake_lswmd)

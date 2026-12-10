@@ -23,16 +23,18 @@ the pickle.
 
 ### If the pickle will not load
 
-`LSWMD.pkl` was written by a 2017-era pandas. The loader first tries
-`pandas.read_pickle`, then an unpickler that maps the old module paths
-(`pandas.indexes.*`, removed `Int64Index`) onto the installed pandas. If both fail,
-convert it once in a small legacy environment; the canonical `.npz` it produces does
-not depend on pandas:
+`LSWMD.pkl` was written by Python 2 and a 2017-era pandas. The loader first tries
+`pandas.read_pickle`, then an unpickler that maps the old pandas module paths
+(`pandas.indexes.*`, removed `Int64Index`) onto the installed pandas and applies
+Python 2 → 3 renames (`__builtin__` → `builtins`, `copy_reg` → `copyreg`). If both
+fail, convert it once in a small legacy environment; the canonical `.npz` it
+produces does not depend on pandas. pandas 1.5.3 and numpy 1.26.4 have wheels for
+Python 3.10 and 3.11 (on Myriad, load `python/3.11.6` first):
 
 ```bash
-python3.10 -m venv /tmp/legacy && source /tmp/legacy/bin/activate
-pip install "pandas<2" "numpy<2" scipy scikit-learn scikit-image lightgbm pyyaml
-pip install --no-deps -e .
+python3 -m venv /tmp/legacy && source /tmp/legacy/bin/activate
+pip install --no-cache-dir "pandas==1.5.3" "numpy==1.26.4" scipy scikit-learn scikit-image lightgbm pyyaml
+pip install --no-cache-dir --no-deps -e .
 python scripts/prepare_wm811k.py --raw data/raw/LSWMD.pkl --out data/processed --strategies pad
 ```
 
