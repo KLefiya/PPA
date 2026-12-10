@@ -1,0 +1,139 @@
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from conftest import make_fake_lswmd  # noqa: E402
+from reliable_adc.config import load_config  # noqa: E402
+from reliable_adc.models import build_model  # noqa: E402
+from reliable_adc.training.data import DeviceBatcher, one_hot, random_dihedral  # noqa: E402
+from reliable_adc.training.losses import build_loss, class_weights  # noqa: E402
+from reliable_adc.training.train import train  # noqa: E402
+
+pytestmark = pytest.mark.torch
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_one_hot_channels():
+    maps = torch.tensor([[[0, 1], [2, 2]]], dtype=torch.uint8)
+    x = one_hot(maps)
+    assert x.shape == (1, 3, 2, 2)
+    assert torch.equal(x.sum(1), torch.ones(1, 2, 2))
+    assert x[0, 2].tolist() == [[0, 0], [1, 1]]
+
+
+def test_dihedral_outputs_are_group_elements_and_keep_radius():
+    g = torch.Generator().manual_seed(0)
+    maps = torch.randint(0, 3, (64, 9, 9), generator=g, dtype=torch.uint8)
+    out = random_dihedral(maps, g)
+    yy, xx = torch.meshgrid(torch.arange(9), torch.arange(9), indexing="ij")
+    radius = (yy - 4) ** 2 + (xx - 4) ** 2
+    for m, o in zip(maps, out, strict=True):
+        candidates = [torch.rot90(m, r, (0, 1)) for r in range(4)]
+        candidates += [torch.flip(c, (1,)) for c in candidates]
+        assert any(torch.equal(o, c) for c in candidates)
+        # the multiset of radii of failing dies is unchanged
+        assert sorted(radius[m == 2].tolist()) == sorted(radius[o == 2].tolist())
+
+
+def test_batcher_covers_split_once():
+    x = np.arange(10 * 4, dtype=np.uint8).reshape(10, 2, 2) % 3
+    y = np.arange(10)
+    b = DeviceBatcher(x, y, np.array([1, 3, 5, 7, 9]), batch_size=2, device=torch.device("cpu"))
+    assert b.n_batches() == 3
+    seen = torch.cat([yb for _, yb in b.batches(shuffle=True)])
+    assert sorted(seen.tolist()) == [1, 3, 5, 7, 9]
+
+
+def test_class_weights_mean_one_over_present_classes():
+    w = class_weights(torch.tensor([100, 25, 0, 4]), power=0.5)
+    assert w[2] == 0
+    assert w[[0, 1, 3]].mean().item() == pytest.approx(1.0)
+    assert w[3] > w[1] > w[0]
+
+
+def test_focal_with_gamma_zero_is_ce_and_uniform_adjustment_is_ce():
+    g = torch.Generator().manual_seed(0)
+    logits = torch.randn(16, 4, generator=g)
+    target = torch.randint(0, 4, (16,), generator=g)
+    counts = torch.tensor([10, 10, 10, 10])
+    ce = torch.nn.functional.cross_entropy(logits, target)
+    focal = build_loss({"name": "focal", "gamma": 0.0}, counts)
+    la = build_loss({"name": "logit_adjusted", "tau": 1.0}, counts)
+    assert focal(logits, target).item() == pytest.approx(ce.item(), rel=1e-5)
+    assert la(logits, target).item() == pytest.approx(ce.item(), rel=1e-5)
+    with pytest.raises(ValueError, match="unknown loss"):
+        build_loss({"name": "dice"}, counts)
+
+
+@pytest.mark.parametrize("size", [32, 64])
+def test_model_shapes(size):
+    model = build_model({"arch": "resnet18", "dropout": 0.1}, n_classes=9)
+    x = torch.zeros(2, 3, size, size)
+    assert model(x).shape == (2, 9)
+    assert model.features(x).shape == (2, 512)
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_train_end_to_end_with_resume(tmp_path: Path):
+    raw = tmp_path / "LSWMD.pkl"
+    make_fake_lswmd(n_lots=30, wafers_per_lot=8).to_pickle(raw)
+    _script("prepare_wm811k").main(
+        ["--raw", str(raw), "--out", str(tmp_path), "--size", "16", "--strategies", "pad"]
+    )
+    data = tmp_path / "wm811k_pad16.npz"
+    _script("make_splits").main(
+        [
+            "--data",
+            str(data),
+            "--out",
+            str(tmp_path / "splits"),
+            "--folds",
+            "3",
+            "--val-frac",
+            "0.25",
+            "--schemes",
+            "lot",
+        ]
+    )
+    overrides = [
+        f"data.path={data}",
+        f"data.splits_dir={tmp_path / 'splits'}",
+        f"output.root={tmp_path / 'runs'}",
+        "train.batch_size=32",
+        "train.device=cpu",
+        "train.epochs=1",
+        "loss.name=weighted_ce",
+        "loss.power=0.5",
+    ]
+    cfg = load_config(ROOT / "configs" / "cnn" / "base.yaml", overrides)
+    out = train(cfg)
+    assert out.name == "lot_f0_weighted_ce_s0"
+    for name in ("config.yaml", "best.pt", "last.pt", "logits.npz", "metrics.json", "done.json"):
+        assert (out / name).exists()
+
+    # a finished run is skipped; an unfinished one resumes from last.pt
+    assert train(cfg) == out
+    (out / "done.json").unlink()
+    train(load_config(ROOT / "configs" / "cnn" / "base.yaml", [*overrides, "train.epochs=2"]))
+    history = (out / "history.jsonl").read_text().splitlines()
+    assert [json.loads(h)["epoch"] for h in history] == [0, 1]
+
+    logits = np.load(out / "logits.npz")
+    assert logits["test_logits"].shape == (len(logits["test_y"]), 9)
+    metrics = json.loads((out / "metrics.json").read_text())
+    assert 0 <= metrics["macro_f1"] <= 1
+
+    summary = _script("summarise_cnn")
+    summary.main([str(tmp_path / "runs")])

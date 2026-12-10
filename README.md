@@ -31,6 +31,20 @@ docs/               design notes, decisions and failure analyses (start with doc
 tests/              unit tests (synthetic data only; no dataset needed)
 ```
 
+## Quick start
+
+```bash
+python scripts/prepare_wm811k.py --raw data/raw/LSWMD.pkl --out data/processed
+python scripts/make_splits.py --data data/processed/wm811k_pad64.npz --out data/splits
+python scripts/run_classical.py --data data/processed/wm811k_pad64.npz --splits data/splits \
+    --out runs/classical/lgbm_pattern
+python scripts/train_cnn.py --config configs/cnn/base.yaml split.scheme=lot split.fold=0
+```
+
+On UCL Myriad, use the ready-made Slurm jobs in [`jobs/myriad/`](jobs/myriad/README.md).
+Design notes: [data](docs/data.md), [splits](docs/splits.md),
+[baselines](docs/baselines.md), [CNN](docs/cnn.md).
+
 ## Setup
 
 ```bash

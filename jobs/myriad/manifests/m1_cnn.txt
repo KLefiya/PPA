@@ -1,0 +1,52 @@
+# M1 CNN grid: split scheme x fold x loss, seed 0 (one run per line).
+# Lines are key=value overrides for configs/cnn/base.yaml.
+split.scheme=random split.fold=0 loss.name=ce
+split.scheme=random split.fold=1 loss.name=ce
+split.scheme=random split.fold=2 loss.name=ce
+split.scheme=random split.fold=3 loss.name=ce
+split.scheme=random split.fold=4 loss.name=ce
+split.scheme=lot split.fold=0 loss.name=ce
+split.scheme=lot split.fold=1 loss.name=ce
+split.scheme=lot split.fold=2 loss.name=ce
+split.scheme=lot split.fold=3 loss.name=ce
+split.scheme=lot split.fold=4 loss.name=ce
+split.scheme=official split.fold=0 loss.name=ce
+split.scheme=random split.fold=0 loss.name=weighted_ce loss.power=0.5
+split.scheme=random split.fold=1 loss.name=weighted_ce loss.power=0.5
+split.scheme=random split.fold=2 loss.name=weighted_ce loss.power=0.5
+split.scheme=random split.fold=3 loss.name=weighted_ce loss.power=0.5
+split.scheme=random split.fold=4 loss.name=weighted_ce loss.power=0.5
+split.scheme=lot split.fold=0 loss.name=weighted_ce loss.power=0.5
+split.scheme=lot split.fold=1 loss.name=weighted_ce loss.power=0.5
+split.scheme=lot split.fold=2 loss.name=weighted_ce loss.power=0.5
+split.scheme=lot split.fold=3 loss.name=weighted_ce loss.power=0.5
+split.scheme=lot split.fold=4 loss.name=weighted_ce loss.power=0.5
+split.scheme=official split.fold=0 loss.name=weighted_ce loss.power=0.5
+split.scheme=random split.fold=0 loss.name=focal loss.gamma=2.0
+split.scheme=random split.fold=1 loss.name=focal loss.gamma=2.0
+split.scheme=random split.fold=2 loss.name=focal loss.gamma=2.0
+split.scheme=random split.fold=3 loss.name=focal loss.gamma=2.0
+split.scheme=random split.fold=4 loss.name=focal loss.gamma=2.0
+split.scheme=lot split.fold=0 loss.name=focal loss.gamma=2.0
+split.scheme=lot split.fold=1 loss.name=focal loss.gamma=2.0
+split.scheme=lot split.fold=2 loss.name=focal loss.gamma=2.0
+split.scheme=lot split.fold=3 loss.name=focal loss.gamma=2.0
+split.scheme=lot split.fold=4 loss.name=focal loss.gamma=2.0
+split.scheme=official split.fold=0 loss.name=focal loss.gamma=2.0
+split.scheme=random split.fold=0 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=random split.fold=1 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=random split.fold=2 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=random split.fold=3 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=random split.fold=4 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=lot split.fold=0 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=lot split.fold=1 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=lot split.fold=2 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=lot split.fold=3 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=lot split.fold=4 loss.name=logit_adjusted loss.tau=1.0
+split.scheme=official split.fold=0 loss.name=logit_adjusted loss.tau=1.0
+# Resize ablation: stretch instead of pad, lot split, plain CE.
+split.scheme=lot split.fold=0 loss.name=ce data.path=data/processed/wm811k_stretch64.npz output.name=lot_f0_ce_s0_stretch
+split.scheme=lot split.fold=1 loss.name=ce data.path=data/processed/wm811k_stretch64.npz output.name=lot_f1_ce_s0_stretch
+split.scheme=lot split.fold=2 loss.name=ce data.path=data/processed/wm811k_stretch64.npz output.name=lot_f2_ce_s0_stretch
+split.scheme=lot split.fold=3 loss.name=ce data.path=data/processed/wm811k_stretch64.npz output.name=lot_f3_ce_s0_stretch
+split.scheme=lot split.fold=4 loss.name=ce data.path=data/processed/wm811k_stretch64.npz output.name=lot_f4_ce_s0_stretch
