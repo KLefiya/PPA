@@ -43,7 +43,8 @@ python scripts/train_cnn.py --config configs/cnn/base.yaml split.scheme=lot spli
 
 On UCL Myriad, use the ready-made Slurm jobs in [`jobs/myriad/`](jobs/myriad/README.md).
 Design notes: [data](docs/data.md), [splits](docs/splits.md),
-[baselines](docs/baselines.md), [CNN](docs/cnn.md).
+[baselines](docs/baselines.md), [CNN](docs/cnn.md), [decision log](docs/decisions.md),
+[domain glossary](docs/glossary.md).
 
 ## Setup
 
