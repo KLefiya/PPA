@@ -47,3 +47,13 @@ def test_hash_is_order_independent_and_roundtrips(tmp_path: Path):
 def test_string_overrides_stay_strings():
     cfg = apply_overrides({}, ["data.resize=pad", "name=run-1"])
     assert cfg == {"data": {"resize": "pad"}, "name": "run-1"}
+
+
+@pytest.mark.parametrize("raw", ['"3e-4"', "'00123'", "!!str 1e-3"])
+def test_explicit_strings_are_not_coerced_to_float(raw):
+    cfg = apply_overrides({}, [f"name={raw}"])
+    assert isinstance(cfg["name"], str)
+
+
+def test_plain_scientific_notation_becomes_float():
+    assert apply_overrides({}, ["lr=1e-3"])["lr"] == pytest.approx(1e-3)
