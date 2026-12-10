@@ -13,8 +13,9 @@
 #SBATCH --output=logs/%x_%A_%a.out
 set -euo pipefail
 MANIFEST=${1:?usage: sbatch --array=1-N train_cnn.sh <manifest>}
-source "${VENV:-$HOME/venvs/ppa}/bin/activate"
 cd "$SLURM_SUBMIT_DIR"
+# shellcheck disable=SC1091
+source jobs/myriad/env.sh
 
 LINE=$(grep -v '^#' "$MANIFEST" | sed -n "${SLURM_ARRAY_TASK_ID}p")
 [ -n "$LINE" ] || { echo "no line $SLURM_ARRAY_TASK_ID in $MANIFEST"; exit 1; }

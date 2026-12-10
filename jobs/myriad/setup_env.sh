@@ -1,23 +1,32 @@
 #!/bin/bash
 # One-time environment setup on a Myriad login node (myriad-ng, Slurm half).
 #   bash jobs/myriad/setup_env.sh
-# Creates $VENV with Python 3.12 via uv, independent of the module system.
+#
+# Follows UCL's "Installing Software" guidance: load the centrally provided Python
+# module, create a virtualenv on top of it and pip-install into that. The stack has
+# no torchvision, scikit-learn, scikit-image or lightgbm modules, so those come from
+# pip as well. --no-cache-dir keeps pip's cache out of the home directory.
+# Override the module names with PPA_STACK_MODULES / PPA_PYTHON_MODULE if they change.
 set -euo pipefail
 
-VENV=${VENV:-$HOME/venvs/ppa}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+VENV=${VENV:-$HOME/venvs/ppa}
 
-if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
+# shellcheck disable=SC1091
+source "$REPO/jobs/myriad/env.sh"
+python3 --version
+
+if [ ! -f "$VENV/bin/activate" ]; then
+  python3 -m venv "$VENV"
 fi
+# shellcheck disable=SC1091
+source "$VENV/bin/activate"
 
-uv venv --python 3.12 "$VENV"
+pip install --no-cache-dir --upgrade pip
 # CUDA 12.6 wheels still include kernels for V100 (sm_70) as well as A100 (sm_80);
-# newer CUDA 13 wheels dropped Volta, which would break jobs that land on E nodes.
-uv pip install --python "$VENV/bin/python" torch torchvision \
-  --index-url https://download.pytorch.org/whl/cu126
-uv pip install --python "$VENV/bin/python" -e "$REPO[train,dev]"
+# CUDA 13 wheels dropped Volta, which would break jobs that land on E nodes.
+pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu126
+pip install --no-cache-dir -e "$REPO[train,dev]"
 
-"$VENV/bin/python" -c "import torch, reliable_adc; print('torch', torch.__version__, 'ok')"
-echo "Activate with: source $VENV/bin/activate"
+python -c "import torch, reliable_adc; print('torch', torch.__version__, 'ok')"
+echo "Jobs activate this environment through jobs/myriad/env.sh."
