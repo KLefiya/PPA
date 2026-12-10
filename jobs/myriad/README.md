@@ -1,0 +1,62 @@
+# Running M1 on UCL Myriad
+
+These scripts target the Slurm half of Myriad (`myriad-ng.rc.ucl.ac.uk`). Every GPU
+job asks for one GPU and no node type, so it can start on any free V100 or A100.
+
+## 1. One-time setup (login node)
+
+```bash
+ssh <ucl-id>@myriad-ng.rc.ucl.ac.uk
+git clone https://github.com/KLefiya/PPA.git && cd PPA
+bash jobs/myriad/setup_env.sh          # uv + Python 3.12 venv in ~/venvs/ppa
+mkdir -p data/raw logs
+# copy LSWMD.pkl into data/raw/ (see docs/data.md for where to get it)
+```
+
+## 2. Data and splits (CPU, ~1 h)
+
+```bash
+sbatch jobs/myriad/prepare.sh
+```
+
+Check the end of `logs/ppa_prepare_<jobid>.out`: "count mismatches: none" means the
+pickle loaded with the published counts. If the job fails while unpickling, follow
+the `pandas<2` fallback in `docs/data.md`.
+
+## 3. Baselines (can run at the same time)
+
+```bash
+sbatch jobs/myriad/classical.sh                                   # CPU, LightGBM + shortcut audit
+N=$(grep -cv '^#' jobs/myriad/manifests/m1_cnn.txt)                # 49 runs
+sbatch --array=1-$N jobs/myriad/train_cnn.sh jobs/myriad/manifests/m1_cnn.txt
+```
+
+The CNN grid is S1 (5 folds) + S2 (5 folds) + S3 (1) for each of four losses, plus a
+`stretch` vs `pad` resize ablation on S2. Each task checkpoints every epoch; if
+tasks hit the time limit or are pre-empted, submit the same command again: finished
+runs are skipped and unfinished ones resume. To cap how many run at once, use
+`--array=1-$N%10`.
+
+## 4. Results
+
+```bash
+source ~/venvs/ppa/bin/activate
+cat runs/classical/lgbm_pattern/summary.md runs/classical/lgbm_shortcut/summary.md
+python scripts/summarise_cnn.py runs/cnn > runs/cnn/summary.md
+```
+
+Send back `data/processed/data_report.json`, `data/splits/splits_report.json`, the
+two classical `results.json` files and `runs/cnn/summary.md`; they are small and
+contain no raw data.
+
+## Notes
+
+- **Old (SGE) half of Myriad:** the same commands work inside an SGE script with
+  `#$ -l gpu=1`, `#$ -l h_rt=4:00:00`, `#$ -l mem=24G`, `#$ -t 1-49` and
+  `$SGE_TASK_ID` in place of `$SLURM_ARRAY_TASK_ID`.
+- **GPU type:** to pin a type, add `--constraint=L` (4x A100 40G nodes) or
+  `--constraint=E` (V100). V100 has no bf16, so mixed precision falls back to fp16
+  with loss scaling automatically.
+- **Wall time:** a ResNet-18 run on 64x64 maps is expected to take well under the
+  4 h requested; adjust after the first runs report their epoch times
+  (`seconds` in `history.jsonl`).
