@@ -43,3 +43,25 @@ and per-class recall are reported, with per-fold spread.
 ```bash
 python scripts/prepare_carinthia.py --data data/raw/carinthia_s/data --out data/processed --size 256
 ```
+
+## Classical baseline
+
+`sem/classical.py`, run by `scripts/run_sem_classical.py`:
+
+1. non-local means denoising (keeps edges, unlike a Gaussian);
+2. background flattening: subtract a σ = 25 px Gaussian blur, so charging and
+   brightness gradients do not move the threshold;
+3. Otsu on the absolute residual (defects can be brighter or darker than the
+   substrate), opening and closing, then the connected component nearest the centre
+   (review images are centred on the defect);
+4. 39 features: region shape (area, perimeter, eccentricity, solidity, extent, axes,
+   orientation, distance from centre, Hu moments), region contrast, and whole-image
+   texture (GLCM contrast/homogeneity/energy/correlation, a 10-bin uniform LBP
+   histogram, intensity percentiles);
+5. LightGBM with balanced class weights, early-stopped on the validation slice.
+
+The step 3 mask is also the threshold-segmentation baseline for the U-Net (Dice and
+IoU against Carinthia-S masks; for class 6, the share of images where it correctly
+finds nothing). Each fold saves log-probabilities for val, test and the novel images
+in the same `logits.npz` format as the CNN runs, so the M2 reliability code applies
+unchanged.
