@@ -83,7 +83,12 @@ def few_label_recalibration(
     with the ``delta`` bound at each start in :data:`BOUND_STARTS`) and conformal
     LAC thresholds on it, and evaluates on the remaining wafers. With ``groups``
     (lot ids), whole lots are drawn in random order until at least ``n_labels``
-    wafers are labelled, and evaluation uses the other lots only. Returns the mean
+    wafers are labelled, and evaluation uses the other lots only. Lots are then the
+    exchangeable units and wafers in a lot are dependent, so the Clopper-Pearson
+    bound, which counts wafers as independent trials, would not hold: a few lots
+    that are wholly misclassified are missed by most draws. With ``groups`` only the
+    empirical threshold is fitted, and conformal coverage and the violation rate are
+    measured on the held-out lots rather than guaranteed. Returns the mean
     and the 90th percentile over repeats, because a fab cares about the bad draws
     as much as the average.
     """
@@ -111,7 +116,9 @@ def few_label_recalibration(
             if len(rest) == 0:
                 raise ValueError(f"n_labels={n_labels} leaves no lot to evaluate on")
         row: dict[str, float] = {"labelled": float(len(lab))}
-        tests = [("emp", None, 0.25)] + [(nm, delta, f) for nm, f in BOUND_STARTS.items()]
+        tests: list[tuple[str, float | None, float]] = [("emp", None, 0.25)]
+        if groups is None:  # wafer-level bounds need independent wafers; see docstring
+            tests += [(nm, delta, f) for nm, f in BOUND_STARTS.items()]
         for name, d, frac in tests:
             thr = threshold_for_risk(
                 conf[lab], correct[lab], target_risk, delta=d, start_fraction=frac
@@ -145,7 +152,7 @@ def few_label_recalibration(
         out[f"{key}_mean"] = float(np.nanmean(values))
         out[f"{key}_p90"] = float(np.nanpercentile(values, 90))
     # share of draws whose realised risk broke the target (what delta controls)
-    for name in ("emp", *BOUND_STARTS):
+    for name in ("emp", *(BOUND_STARTS if groups is None else ())):
         risks = np.array([row[f"{name}_risk"] for row in rows])
         out[f"{name}_violation_rate"] = float((risks > target_risk).mean())
     return out

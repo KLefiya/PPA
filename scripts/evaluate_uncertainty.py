@@ -113,11 +113,10 @@ SHIFT_COLUMNS = (
     "fl1000_auto_purity_mean",
 )
 # the same recalibration when whole lots are labelled
+# (empirical only: wafer-level bounds do not hold when whole lots are labelled)
 LOT_LABEL_COLUMNS = (
     *(f"fll{m}_labelled_mean" for m in (1000, 3000)),
-    *(f"fll{m}_bound_half_cov_mean" for m in (1000, 3000)),
-    "fll3000_bound_half_violation_rate",
-    "fll1000_emp_violation_rate",
+    *(f"fll{m}_emp_violation_rate" for m in (1000, 3000)),
     "fll1000_lac_a10_cov_mean",
     "fll1000_auto_share_mean",
     "fll1000_auto_purity_mean",

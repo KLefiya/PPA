@@ -121,7 +121,13 @@ Round 4 adds:
 - **`fll{m}_*`:** whole lots are labelled, as a fab reviews them, until at least `m`
   wafers are labelled. Evaluation uses the other lots only. This needs the lot ids,
   which come from the processed arrays named in the run's config. Wafers in a lot
-  are alike, so `m` lot-sampled labels are worth fewer than `m` random ones.
+  are alike, so `m` lot-sampled labels are worth fewer than `m` random ones. Only
+  the empirical threshold, conformal sets and routing are refitted, and coverage and
+  violation rates are measured on held-out lots. The Clopper-Pearson bound treats
+  wafers as independent trials. When whole lots are labelled, a few lots that are
+  entirely wrong are missed by most draws, so a bound that counts wafers would not
+  hold (Codex review on PR 17). A lot-level bound would need many more lots than
+  these label budgets give.
 - **Repeats:** 100 draws instead of 20, so violation rates near δ = 5% are
   readable.
 - **Ensembles:** five-seed deep ensembles (decision M2-5) appear as their own

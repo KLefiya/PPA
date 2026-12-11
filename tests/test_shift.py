@@ -69,11 +69,29 @@ def test_lot_sampling_labels_whole_lots_and_evaluates_on_the_others():
     # whole lots: at least the requested labels, less than one extra lot
     assert 1000 <= out["labelled_mean"] < 1025
     assert abs(out["lac_a10_cov_mean"] - 0.9) < 0.03
-    assert {"bound_half_cov_mean", "bound_half_violation_rate"} <= out.keys()
+    # wafer-level bounds are not reported: wafers in a lot are not independent
+    assert "emp_violation_rate" in out
+    assert not any(key.startswith("bound") for key in out)
     with pytest.raises(ValueError, match="groups"):
         few_label_recalibration(
             p, y, 100, target_risk=0.02, alphas=(0.1,), route_alpha=0.1, groups=lots[:10]
         )
+
+
+def test_lot_sampling_misses_bad_lots_that_a_wafer_level_bound_would_certify():
+    """Codex's counterexample on PR 17: whole-lot errors break wafer-level bounds."""
+    rng = np.random.default_rng(4)
+    lots = np.repeat(np.arange(240), 25)
+    correct = ~np.isin(lots, np.arange(7))  # 7 lots wholly misclassified: 2.9% risk
+    conf = np.full(len(lots), 0.9)
+    misses = 0
+    for _ in range(200):
+        lab = np.isin(lots, rng.permutation(240)[:40])
+        thr = threshold_for_risk(conf[lab], correct[lab], 0.01, delta=0.05, start_fraction=0.5)
+        held_out = evaluate_threshold(conf[~lab], correct[~lab], thr)
+        misses += held_out["n_accepted"] > 0 and held_out["risk"] > 0.01
+    # far above delta = 5%, which is why few_label_recalibration skips the bound
+    assert misses / 200 > 0.15
 
 
 def test_an_earlier_bound_start_needs_fewer_labels():
