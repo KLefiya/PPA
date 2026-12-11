@@ -34,9 +34,15 @@ displacement in pixels over a grid of image points).
 
 ## Pipeline
 
-1. **Registration** (`inspection/register.py`): none; phase correlation with 20x
-   upsampling (translation only); or ECC (rigid, invariant to gain and offset)
-   started from phase correlation.
+1. **Registration** (`inspection/register.py`): none; phase correlation
+   (translation only); or ECC (rigid, invariant to gain and offset) started from
+   phase correlation. Circuit layouts repeat, so the phase-correlation surface has
+   near-equal peaks one trace pitch apart; an unconstrained argmax jumped a whole
+   pitch on some strongly misaligned pairs (registration error about 200 px in a
+   5-pair smoke test). The peak is searched only within 16 px, the stage's assumed
+   positioning accuracy, on Hann-windowed images, then refined on a 1/20 px grid by a
+   local upsampled DFT. An ECC result that moves more than 16 px from its start is
+   rejected as divergence.
 2. **Normalisation**: Gaussian denoising, then Otsu binarisation of each image.
 3. **Tolerant comparison** (`inspection/detect.py`): extra material counts only where
    the reference has no copper within `tolerance` px; missing material only where the
@@ -54,13 +60,25 @@ so all settings are scored on the same region. Two matching rules:
 
 - **IoU > 0.33** (the DeepPCB protocol, class-agnostic here because the classical
   detector does not name classes): precision, recall, F1, AP ranked by component area.
+  Annotators drew loose boxes of fairly uniform size, while a difference component is
+  tight (a 3 px mousebite gives a 3 px box), so raw IoU failed even on found defects
+  (F1 about 0.03 at 0.87 hit recall in the smoke test). Detections are grown about
+  their centre to the median annotated width and height of the *training* list
+  before matching; centres, and so the hit rule, do not change.
 - **Hit**: a defect is found if a detection's centre lies in its box. This is what
   matters in production (the site gets reviewed) and does not penalise boxes that are
   tighter than the annotator's.
 
 Also reported: false alarms per image, recall per defect type, and time per image.
 
+## Parameter tuning
+
+Tolerance, minimum component area and opening radius are chosen by hit-F1 on the
+first 200 *training* pairs at the mild level with ECC (12 combinations; the whole
+grid is saved in `results.json`). The smoke test showed why: at a 20 px area floor,
+mousebites (small bites out of a trace edge) were found only 30-50% of the time.
+
 ```bash
 python scripts/run_refcompare.py --root data/raw/DeepPCB/PCBData --list test.txt \
-    --out runs/refcompare --n-jobs 8
+    --tune 200 --out runs/refcompare --n-jobs 8
 ```

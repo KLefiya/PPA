@@ -71,6 +71,29 @@ def match_hit(det: np.ndarray, gt: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return inside.any(axis=1), inside.any(axis=0)
 
 
+def expand_boxes(
+    boxes: np.ndarray, min_size: tuple[float, float] | None, shape: tuple[int, int]
+) -> np.ndarray:
+    """Grow boxes about their centre to at least ``(width, height)``, clipped to the image.
+
+    DeepPCB annotators drew loose boxes of fairly uniform size around each defect,
+    while a difference component is tight (a 3 px mousebite gives a 3 px box), so
+    IoU > 0.33 fails even when the right spot is found. Growing detections to the
+    median annotated size, estimated on the training list, matches the convention
+    without looking at test labels. Centres, and so the hit rule, do not change.
+    """
+    if min_size is None or len(boxes) == 0:
+        return boxes
+    h, w = shape
+    out = boxes.astype(float).copy()
+    cx, cy = (out[:, 0] + out[:, 2]) / 2, (out[:, 1] + out[:, 3]) / 2
+    half_w = np.maximum(out[:, 2] - out[:, 0], min_size[0]) / 2
+    half_h = np.maximum(out[:, 3] - out[:, 1], min_size[1]) / 2
+    out[:, 0], out[:, 2] = np.clip(cx - half_w, 0, w - 1), np.clip(cx + half_w, 0, w - 1)
+    out[:, 1], out[:, 3] = np.clip(cy - half_h, 0, h - 1), np.clip(cy + half_h, 0, h - 1)
+    return out
+
+
 def central(boxes: np.ndarray, shape: tuple[int, int], margin: int) -> np.ndarray:
     """Boxes whose centre lies at least ``margin`` px inside the image."""
     h, w = shape

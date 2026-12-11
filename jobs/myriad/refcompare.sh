@@ -18,4 +18,4 @@ source jobs/myriad/env.sh
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENCV_FOR_THREADS_NUM=1
 
 python scripts/run_refcompare.py --root data/raw/DeepPCB/PCBData --list test.txt \
-  --out runs/refcompare --n-jobs "$SLURM_CPUS_PER_TASK"
+  --tune 200 --out runs/refcompare --n-jobs "$SLURM_CPUS_PER_TASK"
