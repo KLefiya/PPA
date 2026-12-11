@@ -89,13 +89,38 @@ LABEL_SHIFT_COLUMNS = (
 
 DETECTION_BATCHES = (25, 100, 500)
 FEW_LABEL_SIZES = (100, 300, 1000, 3000)
+FEW_LABEL_KEYS = (
+    "labelled_mean",
+    "emp_violation_rate",
+    "bound_cov_mean",
+    "bound_risk_p90",
+    "bound_violation_rate",
+    "bound_half_cov_mean",
+    "bound_half_violation_rate",
+    "lac_a10_cov_mean",
+    "auto_share_mean",
+    "auto_purity_mean",
+    "manual_share_mean",
+)
 SHIFT_COLUMNS = (
     *(f"detect_n{b}" for b in DETECTION_BATCHES),
     *(f"fl{m}_bound_cov_mean" for m in FEW_LABEL_SIZES),
-    *(f"fl{m}_bound_risk_p90" for m in FEW_LABEL_SIZES),
+    *(f"fl{m}_bound_half_cov_mean" for m in FEW_LABEL_SIZES),
+    "fl3000_bound_violation_rate",
+    "fl3000_bound_half_violation_rate",
     "fl1000_lac_a10_cov_mean",
     "fl1000_auto_share_mean",
     "fl1000_auto_purity_mean",
+)
+# the same recalibration when whole lots are labelled
+LOT_LABEL_COLUMNS = (
+    *(f"fll{m}_labelled_mean" for m in (1000, 3000)),
+    *(f"fll{m}_bound_half_cov_mean" for m in (1000, 3000)),
+    "fll3000_bound_half_violation_rate",
+    "fll1000_emp_violation_rate",
+    "fll1000_lac_a10_cov_mean",
+    "fll1000_auto_share_mean",
+    "fll1000_auto_purity_mean",
 )
 
 
@@ -176,6 +201,18 @@ def _label_shift(
     return out
 
 
+def _test_lots(logits_path: Path, cfg: dict[str, Any]) -> np.ndarray | None:
+    """Lot id of each test wafer, from the run's processed arrays, if available."""
+    data = Path(cfg.get("data", {}).get("path", ""))
+    with np.load(logits_path) as z:
+        if "test_index" not in z or not data.is_file():
+            log.info("%s: no lot ids (data %s); random label sampling only", logits_path, data)
+            return None
+        test_index = z["test_index"]
+    with np.load(data, allow_pickle=False) as arrays:
+        return np.asarray(arrays["lot"])[test_index]
+
+
 def evaluate_run(
     logits_path: Path,
     *,
@@ -184,8 +221,14 @@ def evaluate_run(
     route_alpha: float,
     max_assist: int,
     split_seed: int = 0,
+    test_groups: np.ndarray | None = None,
+    few_label_repeats: int = 100,
 ) -> dict[str, Any]:
-    """All M2 metrics for one run; ``flat`` holds the scalars used in summaries."""
+    """All M2 metrics for one run; ``flat`` holds the scalars used in summaries.
+
+    ``test_groups`` (lot id per test wafer) adds few-label recalibration that
+    labels whole lots, reported as ``fll<m>_*`` next to the random ``fl<m>_*``.
+    """
     z = np.load(logits_path)
     # Disjoint halves of validation: one fits T, the other calibrates thresholds and
     # conformal sets with T fixed, so calibration scores stay exchangeable with test.
@@ -284,29 +327,29 @@ def evaluate_run(
     for b in DETECTION_BATCHES:
         flat[f"detect_n{b}"] = detection[f"n{b}"]
     few_label = []
-    for m in FEW_LABEL_SIZES:
-        if 2 * m > len(test_y):
-            continue
-        fl = few_label_recalibration(
-            p_ts,
-            test_y,
-            m,
-            target_risk=0.01,
-            alphas=tuple(sorted({route_alpha, *(a for a in (0.1,) if a in alphas)})),
-            route_alpha=route_alpha,
-            max_assist=max_assist,
-            seed=m,
-        )
-        few_label.append(fl)
-        for key in (
-            "bound_cov_mean",
-            "bound_risk_p90",
-            "lac_a10_cov_mean",
-            "auto_share_mean",
-            "auto_purity_mean",
-        ):
-            if key in fl:
-                flat[f"fl{m}_{key}"] = fl[key]
+    samplings: list[tuple[str, np.ndarray | None]] = [("fl", None)]
+    if test_groups is not None:
+        samplings.append(("fll", test_groups))  # whole lots, as a fab reviews them
+    for prefix, groups in samplings:
+        for m in FEW_LABEL_SIZES:
+            if 2 * m > len(test_y):
+                continue
+            fl = few_label_recalibration(
+                p_ts,
+                test_y,
+                m,
+                target_risk=0.01,
+                alphas=tuple(sorted({route_alpha, *(a for a in (0.1,) if a in alphas)})),
+                route_alpha=route_alpha,
+                max_assist=max_assist,
+                repeats=few_label_repeats,
+                seed=m,
+                groups=groups,
+            )
+            few_label.append(fl)
+            for key in FEW_LABEL_KEYS:
+                if key in fl:
+                    flat[f"{prefix}{m}_{key}"] = fl[key]
 
     return {
         "n_temperature_fit": n_fit,
@@ -336,6 +379,10 @@ def _summary(records: dict[str, list[dict[str, Any]]]) -> str:
         present = [c for c in SHIFT_COLUMNS if all(c in r["metrics"] for r in recs)]
         table = markdown_table(aggregate(recs, present), present)
         parts.append(f"### Shift detection and few-label recalibration\n\n{table}\n")
+        present = [c for c in LOT_LABEL_COLUMNS if all(c in r["metrics"] for r in recs)]
+        if present:
+            table = markdown_table(aggregate(recs, present), present)
+            parts.append(f"### Few-label recalibration, whole lots labelled\n\n{table}\n")
         for name in LABEL_SHIFT_METHODS:
             cols = [f"ls_{name}_{c}" for c in LABEL_SHIFT_COLUMNS]
             present = [c for c in cols if all(c in r["metrics"] for r in recs)]
@@ -353,6 +400,7 @@ def main(argv: list[str] | None = None) -> None:
     # below the models' error rate (~2%), so sets can hold more than one class
     parser.add_argument("--route-alpha", type=float, default=0.01)
     parser.add_argument("--max-assist", type=int, default=3)
+    parser.add_argument("--few-label-repeats", type=int, default=100)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if args.route_alpha not in args.alphas:
@@ -372,6 +420,8 @@ def main(argv: list[str] | None = None) -> None:
             alphas=tuple(args.alphas),
             route_alpha=args.route_alpha,
             max_assist=args.max_assist,
+            test_groups=_test_lots(logits_path, cfg),
+            few_label_repeats=args.few_label_repeats,
         )
         result["run"] = run.name
         result["scheme"] = cfg["split"]["scheme"]

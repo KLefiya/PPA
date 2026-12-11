@@ -10,6 +10,10 @@ longer hold (M2 on the official split). Two practical responses:
   reviewed: refit selective thresholds and conformal sets on those labels only.
   The labelled sample is exchangeable with the rest of the new data, so the
   guarantees come back; the question is how many labels make them useful.
+  A fab usually reviews whole lots rather than scattered wafers. Sampling by lot
+  keeps exchangeability at the level of lots (new lots from the same process),
+  but wafers in a lot are alike, so the same number of labels carries less
+  information.
 """
 
 from __future__ import annotations
@@ -22,6 +26,9 @@ from scipy.stats import ks_2samp
 from reliable_adc.uncertainty.conformal import calibrate, predict_sets, set_metrics
 from reliable_adc.uncertainty.routing import route, routing_metrics
 from reliable_adc.uncertainty.selective import evaluate_threshold, threshold_for_risk
+
+# name -> start_fraction of the fixed-sequence bound (see threshold_for_risk)
+BOUND_STARTS: dict[str, float] = {"bound": 0.25, "bound_half": 0.5}
 
 
 def bbsd_pvalue(proba_ref: np.ndarray, proba_new: np.ndarray) -> float:
@@ -68,13 +75,17 @@ def few_label_recalibration(
     delta: float = 0.05,
     repeats: int = 20,
     seed: int = 0,
+    groups: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Recalibrate on ``n_labels`` random labelled wafers of the new data.
+    """Recalibrate on ``n_labels`` labelled wafers of the new data.
 
-    Each repeat draws a labelled sample, fits the risk threshold (empirical and
-    with the ``delta`` bound) and conformal LAC thresholds on it, and evaluates on
-    the remaining wafers. Returns the mean and the 90th percentile over repeats,
-    because a fab cares about the bad draws as much as the average.
+    Each repeat draws a labelled sample, fits the risk threshold (empirical, and
+    with the ``delta`` bound at each start in :data:`BOUND_STARTS`) and conformal
+    LAC thresholds on it, and evaluates on the remaining wafers. With ``groups``
+    (lot ids), whole lots are drawn in random order until at least ``n_labels``
+    wafers are labelled, and evaluation uses the other lots only. Returns the mean
+    and the 90th percentile over repeats, because a fab cares about the bad draws
+    as much as the average.
     """
     rng = np.random.default_rng(seed)
     n = len(y)
@@ -82,13 +93,29 @@ def few_label_recalibration(
         raise ValueError(f"n_labels={n_labels} must be below the pool size {n}")
     conf, pred = proba.max(1), proba.argmax(1)
     correct = pred == y
+    if groups is not None:
+        if len(groups) != n:
+            raise ValueError(f"groups has {len(groups)} entries for {n} wafers")
+        uniq, group_of = np.unique(groups, return_inverse=True)
+        sizes = np.bincount(group_of)
     rows: list[dict[str, float]] = []
     for _ in range(repeats):
-        perm = rng.permutation(n)
-        lab, rest = perm[:n_labels], perm[n_labels:]
-        row: dict[str, float] = {}
-        for name, d in (("emp", None), ("bound", delta)):
-            thr = threshold_for_risk(conf[lab], correct[lab], target_risk, delta=d)
+        if groups is None:
+            perm = rng.permutation(n)
+            lab, rest = perm[:n_labels], perm[n_labels:]
+        else:
+            order = rng.permutation(len(uniq))
+            k = int(np.searchsorted(np.cumsum(sizes[order]), n_labels)) + 1
+            mask = np.isin(group_of, order[:k])
+            lab, rest = np.flatnonzero(mask), np.flatnonzero(~mask)
+            if len(rest) == 0:
+                raise ValueError(f"n_labels={n_labels} leaves no lot to evaluate on")
+        row: dict[str, float] = {"labelled": float(len(lab))}
+        tests = [("emp", None, 0.25)] + [(nm, delta, f) for nm, f in BOUND_STARTS.items()]
+        for name, d, frac in tests:
+            thr = threshold_for_risk(
+                conf[lab], correct[lab], target_risk, delta=d, start_fraction=frac
+            )
             res = evaluate_threshold(conf[rest], correct[rest], thr)
             row[f"{name}_cov"] = res["coverage"]
             row[f"{name}_risk"] = res["risk"] if res["n_accepted"] else 0.0
@@ -107,13 +134,18 @@ def few_label_recalibration(
                 row["manual_share"] = rm["manual_share"]
         rows.append(row)
     keys = rows[0].keys()
-    out: dict[str, Any] = {"n_labels": n_labels, "repeats": repeats, "target_risk": target_risk}
+    out: dict[str, Any] = {
+        "n_labels": n_labels,
+        "sampling": "random" if groups is None else "lot",
+        "repeats": repeats,
+        "target_risk": target_risk,
+    }
     for key in keys:
         values = np.array([row[key] for row in rows], dtype=float)
         out[f"{key}_mean"] = float(np.nanmean(values))
         out[f"{key}_p90"] = float(np.nanpercentile(values, 90))
     # share of draws whose realised risk broke the target (what delta controls)
-    for name in ("emp", "bound"):
+    for name in ("emp", *BOUND_STARTS):
         risks = np.array([row[f"{name}_risk"] for row in rows])
         out[f"{name}_violation_rate"] = float((risks > target_risk).mean())
     return out

@@ -101,7 +101,29 @@ are within 0.01 L1 of the truth and change nothing, as expected.
   notice the shift from outputs alone.
 - **Few-label recalibration** (`fl{m}_*`): draw `m` ∈ {100, 300, 1000, 3000} random
   test wafers as if reviewed, and refit the 1% risk threshold (empirical and
-  bound-based) and LAC sets on them only. Evaluate on the rest, over 20 draws.
+  bound-based) and LAC sets on them only. Evaluate on the rest, over 100 draws.
   The mean coverage at the bound-based threshold is the automation rate that `m`
   labels buy with the guarantee back. The 90th-percentile realised risk shows
   the bad draws.
+
+### Result (round 3) and what changed for round 4
+
+Detection is immediate on S3 (every batch of 25 flagged). A few hundred random
+labels restore LAC coverage and 99% auto purity, but the bound-based threshold
+accepts nothing below about 1,200 labels. That is a property of its default start:
+the fixed-sequence scan begins at the size where an error-free set has a bound of a
+quarter of the target, ⌈log δ / log(1 − target/4)⌉ ≈ 1,197 at 1% and δ = 0.05.
+Round 4 adds:
+
+- **`bound_half_*`:** the same test started at half the target (≈ 598 wafers). Any
+  fixed start is valid; an earlier start needs fewer labels, but its first test
+  fails on fewer errors.
+- **`fll{m}_*`:** whole lots are labelled, as a fab reviews them, until at least `m`
+  wafers are labelled. Evaluation uses the other lots only. This needs the lot ids,
+  which come from the processed arrays named in the run's config. Wafers in a lot
+  are alike, so `m` lot-sampled labels are worth fewer than `m` random ones.
+- **Repeats:** 100 draws instead of 20, so violation rates near δ = 5% are
+  readable.
+- **Ensembles:** five-seed deep ensembles (decision M2-5) appear as their own
+  summary sections.
+

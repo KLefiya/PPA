@@ -17,7 +17,14 @@ def _script(name: str):
 
 
 def _fake_run(
-    root: Path, name: str, scheme: str, seed: int, *, done: bool = True, ensemble: bool = False
+    root: Path,
+    name: str,
+    scheme: str,
+    seed: int,
+    *,
+    done: bool = True,
+    ensemble: bool = False,
+    data: Path | None = None,
 ) -> None:
     rng = np.random.default_rng(seed)
     k = 9
@@ -39,11 +46,12 @@ def _fake_run(
         val_y=val_y,
         test_logits=test_logits.astype(np.float32),
         test_y=test_y,
+        test_index=np.arange(4000) + 4000,
     )
     cfg = {
         "model": {"arch": "resnet18"},
         "loss": {"name": "ce"},
-        "data": {"path": "data/processed/wm811k_pad64.npz"},
+        "data": {"path": str(data) if data else "data/processed/wm811k_pad64.npz"},
         "split": {"scheme": scheme, "fold": 0},
     }
     if ensemble:
@@ -55,13 +63,18 @@ def _fake_run(
 
 def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     runs = tmp_path / "runs"
-    _fake_run(runs, "lot_f0_ce_s0", "lot", 0)
-    _fake_run(runs, "lot_f1_ce_s0", "lot", 1)
-    _fake_run(runs, "official_f0_ce_s0", "official", 2)
+    # processed arrays hold the lot of every wafer: 320 lots of 25
+    data = tmp_path / "wm811k_pad64.npz"
+    np.savez_compressed(data, lot=np.array([f"lot{i // 25}" for i in range(8000)]))
+    _fake_run(runs, "lot_f0_ce_s0", "lot", 0, data=data)
+    _fake_run(runs, "lot_f1_ce_s0", "lot", 1, data=data)
+    _fake_run(runs, "official_f0_ce_s0", "official", 2, data=data)
     _fake_run(runs, "lot_f2_ce_s0", "lot", 3, done=False)
     _fake_run(runs, "official_f0_ce_ens5", "official", 4, ensemble=True)
     out = tmp_path / "unc"
-    _script("evaluate_uncertainty").main([str(runs), "--out", str(out)])
+    _script("evaluate_uncertainty").main(
+        [str(runs), "--out", str(out), "--few-label-repeats", "10"]
+    )
 
     assert sorted(p.name for p in out.glob("*.json")) == [
         "lot_f0_ce_s0.json",
@@ -87,7 +100,19 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     assert abs(ls["oracle"]["lac_a10_cov"] - 0.9) < 0.05
     # no shift: BBSD rarely fires; a few hundred labels give a usable threshold
     assert res["shift_detection"]["rate"]["n500"] <= 0.15
-    assert [f["n_labels"] for f in res["few_label"]] == [100, 300, 1000]  # 3000 > half of test
+    # 3000 > half of test; random sampling, then whole lots
+    assert [(f["sampling"], f["n_labels"]) for f in res["few_label"]] == [
+        ("random", 100),
+        ("random", 300),
+        ("random", 1000),
+        ("lot", 100),
+        ("lot", 300),
+        ("lot", 1000),
+    ]
+    assert 1000 <= flat["fll1000_labelled_mean"] < 1025
+    # without the processed arrays there are no lot ids: random sampling only
+    other = json.loads((out / "official_f0_ce_ens5.json").read_text())
+    assert {f["sampling"] for f in other["few_label"]} == {"random"}
     assert 0 <= flat["fl1000_bound_cov_mean"] <= 1
     lac_marg = [c for c in res["conformal"] if c["score"] == "lac" and not c["class_conditional"]]
     assert all("routing" in c for c in lac_marg)
@@ -107,6 +132,7 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     assert "resnet18 / ce / wm811k_pad64" in summary
     assert "Label-shift adaptation: em" in summary
     assert "Shift detection and few-label recalibration" in summary
+    assert "Few-label recalibration, whole lots labelled" in summary
     assert "| lot | 2 |" in summary and "| official | 1 |" in summary
     # ensembles get their own section instead of joining the single models
     assert "## resnet18 / ce / wm811k_pad64 / ensemble of 5" in summary
