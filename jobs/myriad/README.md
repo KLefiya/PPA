@@ -79,6 +79,17 @@ sbatch jobs/myriad/refcompare.sh
 
 Send back `runs/refcompare/summary.md` and `results.json`. See `docs/inspection.md`.
 
+## 7. A+ part 2: Carinthia data (CPU)
+
+Unzip Carinthia-S `data.zip` into `data/raw/carinthia_s/` (it holds `data/carinthia-s.csv`,
+`data/images/`, `data/masks/`), then:
+
+```bash
+sbatch jobs/myriad/prepare_carinthia.sh
+```
+
+Send back `data/processed/carinthia_report.json`. See `docs/sem.md`.
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on
