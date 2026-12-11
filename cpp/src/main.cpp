@@ -47,6 +47,16 @@ Args parse(int argc, char** argv) {
   return a;
 }
 
+// RFC 4180 field: quoted, with embedded quotes doubled, so any path is one column.
+std::string csvField(const std::string& v) {
+  std::string out = "\"";
+  for (char c : v) {
+    if (c == '"') out += '"';
+    out += c;
+  }
+  return out + "\"";
+}
+
 double percentile(std::vector<double> v, double q) {
   std::sort(v.begin(), v.end());
   const size_t i = static_cast<size_t>(q * static_cast<double>(v.size() - 1) + 0.5);
@@ -67,6 +77,7 @@ int main(int argc, char** argv) {
     if (!args.model.empty()) clf = std::make_unique<sem::Classifier>(args.model, args.threads);
 
     std::ofstream out(args.out);
+    if (!out) throw std::runtime_error("cannot open " + args.out + " for writing");
     out << "path,found,area,x,y,w,h,cx,cy,mean_in,mean_out";
     if (clf)
       for (int k = 0; k < clf->numClasses(); ++k) out << ",p" << k;
@@ -91,7 +102,7 @@ int main(int argc, char** argv) {
           throw std::runtime_error("cannot write mask to " + args.maskDir);
       }
       const sem::Region reg = sem::describe(img, mask);
-      out << path << "," << reg.found << "," << reg.area << "," << reg.box.x << "," << reg.box.y << ","
+      out << csvField(path) << "," << reg.found << "," << reg.area << "," << reg.box.x << "," << reg.box.y << ","
           << reg.box.width << "," << reg.box.height << "," << reg.centroid.x << "," << reg.centroid.y << ","
           << reg.meanInside << "," << reg.meanOutside;
       if (clf) {
@@ -107,6 +118,8 @@ int main(int argc, char** argv) {
       }
       out << "\n";
     }
+    out.flush();
+    if (!out) throw std::runtime_error("failed while writing " + args.out);
     std::cout << "images " << paths.size() << "\n";
     if (!segMs.empty())
       std::cout << "classical ms median " << percentile(segMs, 0.5) << " p95 " << percentile(segMs, 0.95) << "\n";

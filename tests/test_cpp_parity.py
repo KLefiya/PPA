@@ -35,7 +35,7 @@ def test_cpp_matches_python(tmp_path):
     paths = []
     for i, label in enumerate([1, 3, 4, 6, 3, 1]):
         image, _ = fake_sem(label, rng, size=480)
-        p = tmp_path / f"img{i}.jpg"
+        p = tmp_path / f'img,"{i}".jpg'  # a comma and quotes must survive the CSV
         cv2.imwrite(str(p), image)
         paths.append(str(p))
     images = tmp_path / "list.txt"
@@ -64,3 +64,23 @@ def test_cpp_matches_python(tmp_path):
 
     sess = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
     assert np.abs(sess.run(None, {"image": prepared})[0] - ref).max() < 1e-4
+
+
+def test_cpp_fails_when_the_output_cannot_be_written(tmp_path):
+    import subprocess
+
+    image, _ = fake_sem(3, np.random.default_rng(0), size=480)
+    cv2.imwrite(str(tmp_path / "a.jpg"), image)
+    (tmp_path / "list.txt").write_text(str(tmp_path / "a.jpg") + "\n")
+    proc = subprocess.run(
+        [
+            str(BINARY),
+            "--images",
+            str(tmp_path / "list.txt"),
+            "--out",
+            str(tmp_path / "missing" / "o.csv"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0 and "cannot open" in proc.stderr
