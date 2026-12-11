@@ -74,6 +74,10 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     # validation and test come from the same distribution here: targets roughly hold
     assert flat["risk_at_5pct"] <= 0.08
     assert abs(flat["lac_marg_a10_cov"] - 0.9) < 0.05
+    lac_marg = [c for c in res["conformal"] if c["score"] == "lac" and not c["class_conditional"]]
+    assert all("routing" in c for c in lac_marg)
+    # at alpha = 0.01, below the error rate, short lists appear and go to assist
+    assert flat["assist_share"] > 0
     shares = flat["auto_share"] + flat["assist_share"] + flat["manual_share"]
     assert abs(shares - 1.0) < 1e-9
     assert len(res["risk_coverage_test"]["coverage"]) == 100

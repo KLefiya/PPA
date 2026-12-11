@@ -6,6 +6,10 @@
 
 This follows the auto / assisted / manual split used in recent wafer-map work, with
 conformal sets deciding the route instead of a tuned confidence cut-off.
+
+Choose ``alpha`` below the model's error rate. With LAC and ``alpha`` above it, the
+threshold keeps only classes with probability near 1, so a set holds at most one
+class and the assist route never fires (seen on WM-811K at ``alpha = 0.05``).
 """
 
 from __future__ import annotations
