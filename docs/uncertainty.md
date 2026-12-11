@@ -30,3 +30,27 @@ validation slice (lots disjoint from training); evaluation is the test slice.
   class-conditional variant gives that per class. Lot shift and the S3 split
   break exchangeability; M2 reports how far coverage falls.
 - APS is non-randomised, so sets are deterministic and slightly conservative.
+
+## Running it
+
+```bash
+python scripts/evaluate_uncertainty.py runs/cnn --out runs/uncertainty
+```
+
+Per run, the script splits the validation slice into two random halves (seed 0). It
+fits `T` on the first half. On the second half, with `T` fixed, it chooses the
+selective thresholds and calibrates the conformal sets, so those calibration scores
+stay exchangeable with test scores. It then reports, on test:
+
+- ECE and NLL before and after scaling;
+- AURC;
+- coverage and realised risk at target risks of 0.5%, 1%, 2% and 5%, with
+  thresholds chosen on validation, both empirical and bound-based;
+- conformal coverage, set size and worst-class coverage for α ∈ {0.01, 0.05, 0.1},
+  LAC/APS, marginal and per class;
+- three-way routing from LAC sets at α = 0.05:
+  - **auto**: the set has one class;
+  - **assist**: the set has 2–3 classes;
+  - **manual**: the set is empty or larger.
+
+  It reports the share of each route and the purity of the auto route.

@@ -1,0 +1,89 @@
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_run(root: Path, name: str, scheme: str, seed: int, *, done: bool = True) -> None:
+    rng = np.random.default_rng(seed)
+    k = 9
+
+    def draw(n: int) -> tuple[np.ndarray, np.ndarray]:
+        base = rng.normal(0, 1, (n, k))
+        base[np.arange(n), rng.integers(0, k, n)] += rng.uniform(0, 8, n)  # varied confidence
+        p = np.exp(base) / np.exp(base).sum(1, keepdims=True)
+        y = (p.cumsum(1) > rng.random((n, 1))).argmax(1)  # labels from softmax(base)
+        return base * 2.0, y  # reported logits are overconfident by a factor of 2
+
+    val_logits, val_y = draw(4000)
+    test_logits, test_y = draw(4000)
+    run = root / name
+    run.mkdir(parents=True)
+    np.savez_compressed(
+        run / "logits.npz",
+        val_logits=val_logits.astype(np.float32),
+        val_y=val_y,
+        test_logits=test_logits.astype(np.float32),
+        test_y=test_y,
+    )
+    cfg = {
+        "model": {"arch": "resnet18"},
+        "loss": {"name": "ce"},
+        "data": {"path": "data/processed/wm811k_pad64.npz"},
+        "split": {"scheme": scheme, "fold": 0},
+    }
+    (run / "config.yaml").write_text(yaml.safe_dump(cfg))
+    if done:
+        (run / "done.json").write_text("{}")
+
+
+def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
+    runs = tmp_path / "runs"
+    _fake_run(runs, "lot_f0_ce_s0", "lot", 0)
+    _fake_run(runs, "lot_f1_ce_s0", "lot", 1)
+    _fake_run(runs, "official_f0_ce_s0", "official", 2)
+    _fake_run(runs, "lot_f2_ce_s0", "lot", 3, done=False)
+    out = tmp_path / "unc"
+    _script("evaluate_uncertainty").main([str(runs), "--out", str(out)])
+
+    assert sorted(p.name for p in out.glob("*.json")) == [
+        "lot_f0_ce_s0.json",
+        "lot_f1_ce_s0.json",
+        "official_f0_ce_s0.json",
+    ]
+    res = json.loads((out / "lot_f0_ce_s0.json").read_text())
+    flat = res["flat"]
+    # T is fitted on one half of validation, thresholds and sets on the other
+    assert res["n_temperature_fit"] + res["n_calibration"] == 4000
+    assert all(row["val"]["n"] == res["n_calibration"] for row in res["selective"])
+    # logits were doubled, so the fitted temperature is about 2 and ECE improves
+    assert 1.5 < flat["temperature"] < 2.6
+    assert flat["ece_ts"] < flat["ece_raw"]
+    # validation and test come from the same distribution here: targets roughly hold
+    assert flat["risk_at_5pct"] <= 0.08
+    assert abs(flat["lac_marg_a10_cov"] - 0.9) < 0.05
+    shares = flat["auto_share"] + flat["assist_share"] + flat["manual_share"]
+    assert abs(shares - 1.0) < 1e-9
+    assert len(res["risk_coverage_test"]["coverage"]) == 100
+    assert {(c["score"], c["class_conditional"]) for c in res["conformal"]} == {
+        ("lac", False),
+        ("lac", True),
+        ("aps", False),
+        ("aps", True),
+    }
+
+    summary = (out / "summary.md").read_text()
+    assert "resnet18 / ce / wm811k_pad64" in summary
+    assert "| lot | 2 |" in summary and "| official | 1 |" in summary

@@ -1,4 +1,4 @@
-# Running M1 on UCL Myriad
+# Running the experiments on UCL Myriad
 
 These scripts target the Slurm half of Myriad (`myriad-ng.rc.ucl.ac.uk`). Every GPU
 job asks for one GPU and no node type, so it can start on any free V100 or A100.
@@ -48,6 +48,17 @@ python scripts/summarise_cnn.py runs/cnn > runs/cnn/summary.md
 Send back `data/processed/data_report.json`, `data/splits/splits_report.json`, the
 two classical `results.json` files and `runs/cnn/summary.md`; they are small and
 contain no raw data.
+
+## 5. M2: post-hoc uncertainty (CPU, needs finished CNN runs)
+
+```bash
+sbatch jobs/myriad/uncertainty.sh
+```
+
+It reads every `runs/cnn/*/logits.npz`, writes one JSON per run and
+`runs/uncertainty/summary.md`, and prints the summary at the end of
+`logs/ppa_uncertainty_<jobid>.out`. Send back `summary.md`; the per-run JSON files
+(risk-coverage curves, conformal details) are small too. See `docs/uncertainty.md`.
 
 ## Notes
 
