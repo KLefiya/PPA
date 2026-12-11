@@ -12,5 +12,6 @@ cd "$SLURM_SUBMIT_DIR"
 # shellcheck disable=SC1091
 source jobs/myriad/env.sh
 
+python scripts/ensemble_runs.py runs/cnn
 python scripts/evaluate_uncertainty.py runs/cnn --out runs/uncertainty
 cat runs/uncertainty/summary.md

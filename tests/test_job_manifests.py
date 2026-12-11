@@ -23,5 +23,6 @@ def test_manifest_lines_resolve_to_valid_unique_runs(manifest: Path):
         assert cfg["loss"]["name"] in LOSSES
         assert cfg["split"]["fold"] < (1 if cfg["split"]["scheme"] == "official" else 5)
         s = cfg["split"]
-        names.append(cfg["output"]["name"] or f"{s['scheme']}_f{s['fold']}_{cfg['loss']['name']}")
+        default = f"{s['scheme']}_f{s['fold']}_{cfg['loss']['name']}_s{cfg['seed']}"
+        names.append(cfg["output"]["name"] or default)
     assert len(names) == len(set(names)), "two manifest lines would write the same run directory"
