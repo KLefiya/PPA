@@ -110,3 +110,17 @@ The reference point is IBM's report that a fine-tuned ViT reached over 90% accur
 with 5-15 images per class on their own SEM data
 ([arXiv:2506.03345](https://arxiv.org/abs/2506.03345)); different data, so the numbers
 are not directly comparable.
+
+## Segmentation
+
+`sem/unet.py`: a U-Net whose encoder is an ImageNet ResNet-34, with transposed-
+convolution upsampling and skip connections at every scale; one logit per pixel.
+Trained on each fold's training images (class 6 included, with empty masks, so the
+model learns to predict nothing when no defect is visible) with BCE plus a batch
+soft-Dice term: defects cover a median 2-8% of the image, and BCE alone would be
+dominated by background. Augmentation applies the same rotation/flip to image and
+mask. Early stopping on validation Dice.
+
+Reported on the closed-set test images, against the classical threshold mask from
+the baseline: Dice and IoU on images that contain a defect (overall and per class),
+and on class 6 the share of images where the prediction is correctly empty.
