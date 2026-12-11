@@ -59,6 +59,7 @@ def threshold_for_risk(
     *,
     delta: float | None = None,
     min_accepted: int | None = None,
+    start_fraction: float = 0.25,
     n_tests: int = 50,
 ) -> float:
     """Lowest confidence threshold whose selective risk stays within ``target_risk``.
@@ -71,7 +72,9 @@ def threshold_for_risk(
     2021). About ``n_tests`` thresholds, evenly spaced in the number of samples
     they accept, are tested from the strictest down, starting at ``min_accepted``
     accepted samples. By default that is the size at which an error-free set has an
-    upper bound of a quarter of the target, so the first test has power. A
+    upper bound of ``start_fraction`` times the target (a quarter), so the first
+    test has power; a larger fraction starts earlier and needs fewer labels, but
+    the first test then fails on fewer errors. Any fixed start is valid. A
     threshold passes when the one-sided Clopper-Pearson upper bound on its error
     rate (level ``1 - delta``) is within the target, and the scan stops at the first
     failure. The grid depends only on the confidences. Conditional on
@@ -94,7 +97,9 @@ def threshold_for_risk(
         return float("inf")  # no finite sample certifies zero population risk
     if min_accepted is None:
         # zero errors in n samples gives the bound 1 - delta ** (1 / n)
-        min_accepted = int(np.ceil(np.log(delta) / np.log1p(-target_risk / 4)))
+        if not 0 < start_fraction <= 1:
+            raise ValueError(f"start_fraction must be in (0, 1], got {start_fraction}")
+        min_accepted = int(np.ceil(np.log(delta) / np.log1p(-target_risk * start_fraction)))
     accepted = np.rint(cov * len(conf)).astype(int)
     if accepted[-1] < min_accepted:
         return float("inf")
