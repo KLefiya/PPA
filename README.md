@@ -29,6 +29,7 @@ scripts/            command-line entry points
 jobs/               cluster job scripts (UCL Myriad, single GPU)
 docs/               design notes, decisions and failure analyses (start with docs/data.md)
 tests/              unit tests (synthetic data only; no dataset needed)
+cpp/                C++17 runtime: OpenCV classical pipeline + ONNX Runtime classifier
 ```
 
 ## Quick start
@@ -44,7 +45,8 @@ python scripts/train_cnn.py --config configs/cnn/base.yaml split.scheme=lot spli
 On UCL Myriad, use the ready-made Slurm jobs in [`jobs/myriad/`](jobs/myriad/README.md).
 Design notes: [data](docs/data.md), [splits](docs/splits.md),
 [baselines](docs/baselines.md), [CNN](docs/cnn.md),
-[reference-comparison inspection](docs/inspection.md) and [SEM review images](docs/sem.md) (A+), [decision log](docs/decisions.md),
+[reference-comparison inspection](docs/inspection.md), [SEM review images](docs/sem.md) and
+[C++ deployment](docs/deploy.md) (A+), [decision log](docs/decisions.md),
 [domain glossary](docs/glossary.md).
 
 ## Setup

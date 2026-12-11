@@ -48,3 +48,32 @@ jobs:
           pip install -e ".[train,dev]"
       - name: Run tests
         run: pytest --cov=reliable_adc --cov-report=term-missing
+
+  cpp:
+    name: C++ runtime build and parity
+    runs-on: ubuntu-latest
+    env:
+      ORT_VERSION: "1.22.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: System OpenCV
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libopencv-dev
+      - name: ONNX Runtime C++ release
+        run: |
+          curl -sSL -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
+          mkdir -p "$RUNNER_TEMP/ort" && tar xzf ort.tgz -C "$RUNNER_TEMP/ort" --strip-components=1
+      - name: Build sem_infer
+        run: |
+          cmake -S cpp -B cpp/build -DONNXRUNTIME_DIR="$RUNNER_TEMP/ort" -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake --build cpp/build -j
+      - name: Install Python (CPU PyTorch, ONNX export and runtime)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[train,dev,deploy]"
+      - name: Parity with the Python pipeline
+        run: SEM_INFER_BIN=cpp/build/sem_infer pytest tests/test_cpp_parity.py tests/test_sem_export.py -v

@@ -51,7 +51,8 @@ def segment(image: np.ndarray, cfg: ClassicalConfig | None = None) -> np.ndarray
     """Binary ``uint8`` mask of the defect closest to the centre (empty if none)."""
     cfg = cfg or ClassicalConfig()
     residual = np.abs(flatten(image, cfg))
-    scaled = cv2.normalize(residual, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    # dtype=CV_8U rounds like the C++ twin (cpp/src/classical.cpp); astype would truncate.
+    scaled = cv2.normalize(residual, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
     _, mask = cv2.threshold(scaled, 0, 1, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, _disk(cfg.open_radius))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _disk(cfg.close_radius))
