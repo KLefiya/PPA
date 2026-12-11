@@ -89,6 +89,9 @@ def test_threshold_with_bound_is_more_conservative_and_inf_when_impossible():
     t_ub = threshold_for_risk(conf, correct, 0.1, delta=0.05)
     assert t_ub >= t_emp
     assert threshold_for_risk(conf, np.zeros(2000, bool), 0.1) == float("inf")
+    # zero target: the bounded rule can never certify it; the empirical one can
+    assert threshold_for_risk(conf, np.ones(2000, bool), 0.0, delta=0.05) == float("inf")
+    assert threshold_for_risk(conf, np.ones(2000, bool), 0.0) == conf.min()
     res = evaluate_threshold(conf, correct, float("inf"))
     assert res["n_accepted"] == 0 and np.isnan(res["risk"])
 

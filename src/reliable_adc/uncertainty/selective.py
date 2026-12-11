@@ -90,6 +90,8 @@ def threshold_for_risk(
         ok = np.flatnonzero(risk <= target_risk + 1e-12)
         return float(thresholds[ok[-1]]) if len(ok) else float("inf")
 
+    if target_risk <= 0:
+        return float("inf")  # no finite sample certifies zero population risk
     if min_accepted is None:
         # zero errors in n samples gives the bound 1 - delta ** (1 / n)
         min_accepted = int(np.ceil(np.log(delta) / np.log1p(-target_risk / 4)))
