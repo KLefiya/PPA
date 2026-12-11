@@ -268,3 +268,21 @@ def test_run_refcompare_script(tmp_path):
     clean = next(e for e in payload["entries"] if e["level"] == "none" and e["method"] == "none")
     assert clean["metrics"]["recall_hit"] == pytest.approx(1.0)
     assert "| mild | ecc |" in (out / "summary.md").read_text()
+
+
+def test_perturbations_do_not_depend_on_which_levels_are_run(tmp_path):
+    import importlib.util
+
+    root = tmp_path / "PCBData"
+    write_fake_deeppcb(root, n=1)
+    spec = importlib.util.spec_from_file_location("rc", Path("scripts/run_refcompare.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    pair = deeppcb.read_list(root, "test.txt")[0]
+    cfg = DetectorConfig()
+    all_levels = mod.process_pair(pair, ["none", "mild", "strong"], ["ecc"], cfg, seed=0)
+    only_strong = mod.process_pair(pair, ["strong"], ["ecc"], cfg, seed=0)
+    assert all_levels[2]["reg_error_px"] == only_strong[0]["reg_error_px"]
+    with pytest.raises(ValueError):
+        mod.process_pair(pair, ["extreme"], ["ecc"], cfg, seed=0)

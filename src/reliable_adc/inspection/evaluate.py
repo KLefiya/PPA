@@ -127,8 +127,8 @@ def summarise(results: Sequence[ImageResult], n_classes: int) -> dict[str, float
         f = 2 * p * r / (p + r) if n_det and n_gt and p + r > 0 else 0.0
         return p, r, f
 
-    p_iou, r_iou, f_iou = prf(tp_iou.sum(), found_iou.sum())
-    p_hit, r_hit, f_hit = prf(tp_hit.sum(), found_hit.sum())
+    p_iou, r_iou, f_iou = prf(int(tp_iou.sum()), int(found_iou.sum()))
+    p_hit, r_hit, f_hit = prf(int(tp_hit.sum()), int(found_hit.sum()))
     recall_by_class = [
         float(found_hit[labels == k].mean()) if (labels == k).any() else float("nan")
         for k in range(n_classes)

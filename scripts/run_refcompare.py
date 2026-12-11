@@ -44,9 +44,11 @@ def process_pair(
     keep = central(gt, template.shape, MARGIN)
     gt, labels = gt[keep], labels[keep]
     rows = []
-    for li, level in enumerate(levels):
+    for level in levels:
         # One draw per (pair, level), shared by all methods, so methods see the same input.
-        rng = np.random.default_rng([seed, int(pair.sample_id), li])
+        # Seeded by the level's fixed position in LEVELS, not in ``levels``, so a run
+        # over a subset or a reordering of levels sees the same perturbations.
+        rng = np.random.default_rng([seed, int(pair.sample_id), perturb.LEVELS.index(level)])
         mis = perturb.sample_misalignment(rng, level)
         moved, true_warp = perturb.apply(test, mis, rng)
         for method in methods:
