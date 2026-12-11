@@ -104,6 +104,7 @@ Compute nodes do not download anything. Once, on the login node, update the venv
 ```bash
 source jobs/myriad/env.sh && pip install --no-cache-dir -e ".[train,dev]"
 python -c "from reliable_adc.sem.models import build_backbone as b; [b(a, True, 224) for a in ('dinov2_vits14', 'resnet50', 'resnet18')]"
+python -c "from reliable_adc.sem.unet import UNet; UNet(pretrained=True)"     # ResNet-34 encoder
 ```
 
 Then:
