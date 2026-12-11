@@ -123,3 +123,34 @@ need new training runs of a different model.
 
 **Check:** the ensemble's few-label auto share on the official split, against the
 single models' 38-42% at 1,000 labels.
+
+## A+-1 Crop the border before any model sees an image
+
+**Decision:** remove 4 px from every side of every Carinthia image.
+**Alternative:** use the images as published.
+**Why:** the published description says classes 1-5 carry a 3 px black strip on the
+right edge and class 6 a 2 px strip. Any model can learn "class 6" from the strip.
+The prepare script quantifies the leak (AUC of a border-only classifier) before and
+after the crop, so the fix is shown, not assumed.
+
+## A+-2 Classes 2 and 5 are novel defects, not classes
+
+**Decision:** train and evaluate the classifier on classes 1, 3, 4, 6; keep the 8
+class-2 and 4 class-5 images out of training and in every test fold as novel inputs.
+**Alternative:** few-shot classification of all six classes (the original plan:
+5/10/20 shots per class).
+**Why:** with 4 images, class 5 cannot supply 5 shots plus any test images, and an
+8-image class gives a recall estimate with a ±35 point interval. A new, rare failure
+mode is also exactly what a fab needs flagged rather than classified, which makes
+them a natural test of the M2 routing layer. Few-shot curves are still run on the
+four closed classes.
+
+## A+-3 Near-duplicate groups stand in for wafer ids
+
+**Decision:** group images whose 256-bit dHash differ by at most 8 bits (transitively)
+and keep each group on one side of every split.
+**Alternative:** plain stratified k-fold.
+**Why:** Carinthia publishes no wafer, lot or tool ids. Re-imaged sites or
+neighbouring defects can look almost the same, which would leak through a random
+split the way sister wafers leaked through S1 in M1. The report gives how many groups
+were found; if there are none, the split reduces to stratified k-fold and says so.
