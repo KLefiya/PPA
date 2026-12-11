@@ -26,6 +26,14 @@ from reliable_adc.metrics import brier, ece, macro_f1, nll
 from reliable_adc.reporting import aggregate, markdown_table
 from reliable_adc.uncertainty.calibration import fit_temperature, softmax
 from reliable_adc.uncertainty.conformal import calibrate, predict_sets, set_metrics
+from reliable_adc.uncertainty.labelshift import (
+    adjust_proba,
+    bbse_prior,
+    class_prior,
+    em_prior,
+    weighted_threshold_for_risk,
+    weighted_threshold_per_class,
+)
 from reliable_adc.uncertainty.routing import route, routing_metrics
 from reliable_adc.uncertainty.selective import (
     aurc,
@@ -63,6 +71,21 @@ CONFORMAL_COLUMNS = (
     "manual_share",
 )
 
+LABEL_SHIFT_METHODS = ("em", "bbse", "oracle")
+LABEL_SHIFT_COLUMNS = (
+    "prior_l1",
+    "accuracy",
+    "macro_f1",
+    "ece",
+    "cov_at_1pct",
+    "risk_at_1pct",
+    "lac_a10_cov",
+    "lac_a10_size",
+    "auto_share",
+    "auto_purity",
+    "assist_share",
+)
+
 
 def _pct(x: float) -> str:
     return f"{x * 100:g}pct".replace(".", "p")
@@ -74,6 +97,71 @@ def _curve(conf: np.ndarray, correct: np.ndarray, points: int = 101) -> dict[str
     grid = np.linspace(0.01, 1.0, points - 1)
     idx = np.clip(np.searchsorted(cov, grid), 0, len(cov) - 1)
     return {"coverage": grid.round(4).tolist(), "risk": risk[idx].round(6).tolist()}
+
+
+def _label_shift(
+    *,
+    p_fit: np.ndarray,
+    y_fit: np.ndarray,
+    p_cal: np.ndarray,
+    y_cal: np.ndarray,
+    p_test: np.ndarray,
+    y_test: np.ndarray,
+    targets: tuple[float, ...],
+    alphas: tuple[float, ...],
+    route_alpha: float,
+    max_assist: int,
+) -> dict[str, Any]:
+    """Estimate the test class prior without labels, then re-run selective and conformal.
+
+    ``p_*`` are temperature-scaled probabilities. The source prior and BBSE use the
+    temperature-fit half; thresholds and conformal sets use the calibration half,
+    weighted by ``w_y = π_test / π_source``. ``oracle`` uses the true test prior,
+    an upper bound on what prior estimation can give.
+    """
+    k = p_test.shape[1]
+    source = class_prior(y_fit, k)
+    priors = {
+        "em": em_prior(p_test, source),
+        "bbse": bbse_prior(p_fit, y_fit, p_test, source),
+        "oracle": class_prior(y_test, k),
+    }
+    true_prior = class_prior(y_test, k, smoothing=0.0)
+    out: dict[str, Any] = {"source_prior": source.tolist(), "true_prior": true_prior.tolist()}
+    for name, prior in priors.items():
+        w = prior / source
+        pt, pc = adjust_proba(p_test, w), adjust_proba(p_cal, w)
+        pred = pt.argmax(1)
+        correct = pred == y_test
+        conf = pt.max(1)
+        cal_conf, cal_correct = pc.max(1), pc.argmax(1) == y_cal
+        m: dict[str, Any] = {
+            "prior": prior.tolist(),
+            "prior_l1": float(np.abs(prior - true_prior).sum()),
+            "accuracy": float(correct.mean()),
+            "macro_f1": macro_f1(y_test, pred, k),
+            "ece": ece(y_test, pt),
+            "nll": nll(y_test, pt),
+            "aurc": aurc(conf, correct),
+        }
+        for target in targets:
+            thr = weighted_threshold_for_risk(cal_conf, cal_correct, w[y_cal], target)
+            res = evaluate_threshold(conf, correct, thr)
+            m[f"cov_at_{_pct(target)}"] = res["coverage"]
+            m[f"risk_at_{_pct(target)}"] = res["risk"]
+        for alpha in alphas:
+            q = weighted_threshold_per_class(pc, y_cal, w, alpha)
+            sets = predict_sets(pt, q)
+            sm = set_metrics(sets, y_test)
+            tag = f"lac_a{round(alpha * 100):02d}"
+            m[f"{tag}_cov"] = sm["coverage"]
+            m[f"{tag}_size"] = sm["mean_size"]
+            m[f"{tag}_min_class_cov"] = sm["min_class_coverage"]
+            if alpha == route_alpha:
+                r = routing_metrics(sets, y_test, route(sets, max_assist))
+                m.update({key: v for key, v in r.items() if key != "n"})
+        out[name] = m
+    return out
 
 
 def evaluate_run(
@@ -159,6 +247,23 @@ def evaluate_run(
                     routing = entry["routing"]
     flat.update({key: v for key, v in routing.items() if key != "n"})
 
+    label_shift = _label_shift(
+        p_fit=softmax(fit_logits, t),
+        y_fit=fit_y,
+        p_cal=pv_ts,
+        y_cal=val_y,
+        p_test=p_ts,
+        y_test=test_y,
+        targets=targets,
+        alphas=alphas,
+        route_alpha=route_alpha,
+        max_assist=max_assist,
+    )
+    for name in LABEL_SHIFT_METHODS:
+        for key in LABEL_SHIFT_COLUMNS:
+            if key in label_shift[name]:
+                flat[f"ls_{name}_{key}"] = label_shift[name][key]
+
     return {
         "n_temperature_fit": n_fit,
         "n_calibration": len(cal_idx),
@@ -166,6 +271,7 @@ def evaluate_run(
         "selective": selective,
         "conformal": conformal,
         "routing": {"alpha": route_alpha, "score": "lac", "max_assist": max_assist, **routing},
+        "label_shift": label_shift,
         "risk_coverage_test": _curve(conf, correct),
         "risk_coverage_val": _curve(val_conf, val_correct),
     }
@@ -181,6 +287,11 @@ def _summary(records: dict[str, list[dict[str, Any]]]) -> str:
         ):
             present = [c for c in cols if all(c in r["metrics"] for r in recs)]
             parts.append(f"### {title}\n\n{markdown_table(aggregate(recs, present), present)}\n")
+        for name in LABEL_SHIFT_METHODS:
+            cols = [f"ls_{name}_{c}" for c in LABEL_SHIFT_COLUMNS]
+            present = [c for c in cols if all(c in r["metrics"] for r in recs)]
+            table = markdown_table(aggregate(recs, present), present)
+            parts.append(f"### Label-shift adaptation: {name}\n\n{table}\n")
     return "\n".join(parts)
 
 
