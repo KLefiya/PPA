@@ -12,7 +12,7 @@ from reliable_adc.config import load_config  # noqa: E402
 from reliable_adc.models import build_model  # noqa: E402
 from reliable_adc.training.data import DeviceBatcher, one_hot, random_dihedral  # noqa: E402
 from reliable_adc.training.losses import build_loss, class_weights  # noqa: E402
-from reliable_adc.training.train import train  # noqa: E402
+from reliable_adc.training.train import _restore_scaler, train  # noqa: E402
 
 pytestmark = pytest.mark.torch
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ def _script(name: str):
     return module
 
 
-def test_train_end_to_end_with_resume(tmp_path: Path):
+def test_train_end_to_end_with_resume(tmp_path: Path, monkeypatch):
     raw = tmp_path / "LSWMD.pkl"
     make_fake_lswmd(n_lots=30, wafers_per_lot=8).to_pickle(raw)
     _script("prepare_wm811k").main(
@@ -126,7 +126,18 @@ def test_train_end_to_end_with_resume(tmp_path: Path):
     # a finished run is skipped; an unfinished one resumes from last.pt
     assert train(cfg) == out
     (out / "done.json").unlink()
+    # Checkpoints must be read onto the CPU: a GPU-mapped generator state makes
+    # torch.Generator.set_state fail, which CPU-only CI cannot otherwise see.
+    load_devices = []
+    real_load = torch.load
+
+    def spy_load(*args, **kwargs):
+        load_devices.append(kwargs.get("map_location"))
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", spy_load)
     train(load_config(ROOT / "configs" / "cnn" / "base.yaml", [*overrides, "train.epochs=2"]))
+    assert load_devices[0] == "cpu"
     history = (out / "history.jsonl").read_text().splitlines()
     assert [json.loads(h)["epoch"] for h in history] == [0, 1]
 
@@ -153,3 +164,58 @@ def test_summary_separates_resize_variants(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert "resnet18 / ce / wm811k_pad64" in out
     assert "resnet18 / ce / wm811k_stretch64" in out
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_bf16_check_excludes_emulation(monkeypatch, native):
+    from reliable_adc.training import train as train_mod
+
+    def fake_is_bf16_supported(including_emulation=True):
+        return native or including_emulation  # V100: True only with emulation
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", fake_is_bf16_supported)
+    assert train_mod.native_bf16_supported() is native
+
+
+@pytest.mark.parametrize(("native", "expected"), [(True, "bfloat16"), (False, "float16")])
+def test_autocast_dtype_follows_native_bf16(monkeypatch, native, expected):
+    from reliable_adc.training import train as train_mod
+
+    monkeypatch.setattr(train_mod, "native_bf16_supported", lambda: native)
+    _, dtype = train_mod._autocast(torch.device("cuda"), enabled=True)
+    assert dtype == getattr(torch, expected)
+
+
+def test_autocast_off_on_cpu():
+    from reliable_adc.training import train as train_mod
+
+    _, dtype = train_mod._autocast(torch.device("cpu"), enabled=True)
+    assert dtype is None
+
+
+class _RecordingScaler:
+    def __init__(self, enabled: bool) -> None:
+        self.enabled, self.loaded = enabled, []
+
+    def is_enabled(self) -> bool:
+        return self.enabled
+
+    def load_state_dict(self, state: dict) -> None:
+        if not state and self.enabled:
+            raise RuntimeError("The source state dict is empty")
+        self.loaded.append(state)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_restore_scaler_skips_empty_state_from_bf16_checkpoint(enabled):
+    # a bf16 run saves an empty scaler state; resuming it in fp16 must not crash
+    scaler = _RecordingScaler(enabled)
+    _restore_scaler(scaler, {})  # type: ignore[arg-type]
+    assert scaler.loaded == []
+
+
+def test_restore_scaler_loads_saved_state():
+    scaler = _RecordingScaler(enabled=True)
+    _restore_scaler(scaler, {"scale": 1024.0})  # type: ignore[arg-type]
+    assert scaler.loaded == [{"scale": 1024.0}]
