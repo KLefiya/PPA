@@ -12,6 +12,8 @@ import pytest
 from reliable_adc.sem.reliability import (
     auroc,
     evaluate_run,
+    feature_scores,
+    is_normalised,
     knn_scores,
     mahalanobis_scores,
     split_validation,
@@ -126,3 +128,29 @@ def test_script_groups_models_folds_and_ensembles(tmp_path):
     assert res["models"]["dinov2_vits14_weighted_ce_ens3"]["macro_f1"]["n"] == 2
     text = (out / "summary.md").read_text()
     assert "Novel defects" in text and "Imaging shift" in text
+    assert "noise_s3 F1" in text  # corruption and severity kept together
+    shift_section = text.split("### Imaging shift")[1]
+    shift_row = next(ln for ln in shift_section.splitlines() if ln.startswith("| classical |"))
+    assert "–" not in shift_row
+
+
+def test_energy_is_skipped_for_normalised_log_probabilities():
+    logits, features, _ = fake_outputs()
+    assert "auroc_energy" in evaluate_run(logits, features)
+    from scipy.special import log_softmax
+
+    normalised = {
+        k: (log_softmax(v, axis=1) if k.endswith("_logits") else v) for k, v in logits.items()
+    }
+    assert is_normalised(normalised["test_logits"]) and not is_normalised(logits["test_logits"])
+    res = evaluate_run(normalised, features)
+    assert "auroc_energy" not in res and "auroc_msp" in res
+
+
+def test_ensemble_feature_scores_average_all_members():
+    _, f1, _ = fake_outputs(seed=1)
+    _, f2, _ = fake_outputs(seed=2)
+    single1, single2 = feature_scores([f1]), feature_scores([f2])
+    both = feature_scores([f1, f2])
+    np.testing.assert_allclose(both["knn_test"], (single1["knn_test"] + single2["knn_test"]) / 2)
+    assert not np.allclose(both["maha_novel"], single1["maha_novel"])

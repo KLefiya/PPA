@@ -141,7 +141,12 @@ def summary_markdown(models: dict[str, dict[str, dict[str, float]]]) -> str:
         ],
     )
     shift_keys = sorted(
-        {k.split("_")[1] for m in models.values() for k in m if k.startswith("shift_")}
+        {
+            k[len("shift_") : -len("_macro_f1")]
+            for m in models.values()
+            for k in m
+            if k.startswith("shift_") and k.endswith("_macro_f1")
+        }
     )
     if shift_keys:
         cols = []
@@ -191,7 +196,11 @@ def main(argv: list[str] | None = None) -> None:
             continue
         members = sorted(members, key=lambda p: parse_run(p)[2])  # type: ignore[index]
         logits, shift = ensemble_outputs(members)
-        res = evaluate_run(logits, _load(members[0] / "features.npz"), shift, args.seed)
+        feats = [_load(m / "features.npz") for m in members]
+        member_feats = (
+            [f for f in feats if f is not None] if all(f is not None for f in feats) else None
+        )
+        res = evaluate_run(logits, member_feats, shift, args.seed)
         name = f"{model}_ens{len(members)}"
         res.update(model=name, fold=fold, seed=-1)
         per_run[f"{name}_f{fold}"] = res

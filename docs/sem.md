@@ -140,6 +140,9 @@ differ only in their seed). It reuses the M2 functions unchanged on saved output
    a singleton conformal set would auto-classify (each is an error by definition),
    and AUROC against closed-set test images for four novelty scores: maximum
    softmax probability, energy, Mahalanobis distance with a tied covariance on the
-   embeddings, and cosine distance to the 10th nearest training embedding;
+   embeddings, and cosine distance to the 10th nearest training embedding. Energy
+   needs raw logits, so it is not reported for the classical baseline or ensembles,
+   whose outputs are log-probabilities. For an ensemble, each member's embedding
+   scores are computed in its own space and averaged;
 4. imaging shift: macro-F1, ECE, and the realised risk of the 1% threshold chosen on
    clean data, on each corrupted copy of the test set.

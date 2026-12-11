@@ -17,6 +17,7 @@ Everything works on saved outputs (``logits.npz``, optional ``features.npz`` and
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -79,13 +80,45 @@ def auroc(closed_scores: np.ndarray, novel_scores: np.ndarray) -> float:
     return float(roc_auc_score(y, np.r_[closed_scores, novel_scores]))
 
 
+def is_normalised(logits: np.ndarray, atol: float = 1e-4) -> bool:
+    """True if rows are already log-probabilities (classical runs, ensembles).
+
+    Normalisation removes the per-sample offset of the logits, which is exactly what
+    the energy score reads, so energy is only reported for raw network logits.
+    """
+    return bool(np.allclose(logsumexp(logits, axis=1), 0.0, atol=atol))
+
+
+def feature_scores(members: Sequence[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
+    """Mahalanobis and kNN novelty scores on test and novel images, averaged over members.
+
+    For a single run this is that run's scores; for a seed ensemble each member is
+    scored in its own embedding space and the scores are averaged, so the ensemble
+    row reflects every member rather than the first.
+    """
+    out: dict[str, list[np.ndarray]] = {
+        k: [] for k in ("maha_test", "maha_novel", "knn_test", "knn_novel")
+    }
+    for f in members:
+        tf, ty = f["train_features"], f["train_y"]
+        out["maha_test"].append(mahalanobis_scores(tf, ty, f["test_features"]))
+        out["maha_novel"].append(mahalanobis_scores(tf, ty, f["novel_features"]))
+        out["knn_test"].append(knn_scores(tf, f["test_features"]))
+        out["knn_novel"].append(knn_scores(tf, f["novel_features"]))
+    return {k: np.mean(np.stack(v), axis=0) for k, v in out.items()}
+
+
 def evaluate_run(
     logits: dict[str, np.ndarray],
-    features: dict[str, np.ndarray] | None = None,
+    features: dict[str, np.ndarray] | Sequence[dict[str, np.ndarray]] | None = None,
     shift: dict[str, np.ndarray] | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """All reliability metrics for one run (or one ensemble, given averaged logits)."""
+    """All reliability metrics for one run, or one ensemble given averaged logits.
+
+    ``features`` is one run's ``features.npz`` contents, or a list of them (one per
+    ensemble member).
+    """
     vy, ty = logits["val_y"], logits["test_y"]
     k = logits["val_logits"].shape[1]
     half_t, half_r = split_validation(vy, seed)
@@ -132,20 +165,17 @@ def evaluate_run(
 
     if len(p_novel):
         out["auroc_msp"] = auroc(1 - p_test.max(1), 1 - p_novel.max(1))
-        energy = {
-            n: -temp * logsumexp(logits[n] / temp, axis=1) for n in ("test_logits", "novel_logits")
-        }
-        out["auroc_energy"] = auroc(energy["test_logits"], energy["novel_logits"])
+        if not is_normalised(logits["test_logits"]):
+            energy = {
+                n: -temp * logsumexp(logits[n] / temp, axis=1)
+                for n in ("test_logits", "novel_logits")
+            }
+            out["auroc_energy"] = auroc(energy["test_logits"], energy["novel_logits"])
         if features is not None:
-            tf, tyf = features["train_features"], features["train_y"]
-            out["auroc_mahalanobis"] = auroc(
-                mahalanobis_scores(tf, tyf, features["test_features"]),
-                mahalanobis_scores(tf, tyf, features["novel_features"]),
-            )
-            out["auroc_knn"] = auroc(
-                knn_scores(tf, features["test_features"]),
-                knn_scores(tf, features["novel_features"]),
-            )
+            members = [features] if isinstance(features, dict) else list(features)
+            fs = feature_scores(members)
+            out["auroc_mahalanobis"] = auroc(fs["maha_test"], fs["maha_novel"])
+            out["auroc_knn"] = auroc(fs["knn_test"], fs["knn_novel"])
 
     if shift:
         q = calibrate(p_val, y_r, 0.1, score="lac")
