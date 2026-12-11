@@ -67,3 +67,21 @@ when finished.
 **Why:** single-GPU jobs can start on any free Myriad GPU node, while 4-GPU jobs
 wait for a whole node. Resumable runs make pre-emption and time limits harmless:
 resubmitting the same array is always safe.
+
+## M2-1 The official split is the shift setting; the lot split is the control
+
+**Decision:** M2 measures calibration, selective prediction and conformal coverage
+under S3 (official), and uses S2 (lot) as the no-shift reference. Calibration data
+is always the validation slice of the training lots.
+**Alternative:** the original plan, with S2 as the main shift setting.
+**Why:** M1 showed S2 costs at most 0.02 macro-F1 versus S1, while S3 costs
+0.21–0.32 and raises the CE model's ECE from about 0.005 to 0.10. Lot shift in the
+S2 sense is too small to stress the methods; S3 is a real distribution change.
+
+## M2-2 Post-hoc methods first, on saved logits
+
+**Decision:** temperature scaling, confidence thresholds and split conformal sets
+run on the logits saved by M1 training, on CPU.
+**Why:** they need no retraining, so every M1 run can be evaluated at once and
+the comparison across losses is free. Methods that need new training (deep
+ensembles, MC dropout, Laplace) come after, and are judged against this baseline.
