@@ -22,13 +22,13 @@ def _fake_run(root: Path, name: str, scheme: str, seed: int, *, done: bool = Tru
 
     def draw(n: int) -> tuple[np.ndarray, np.ndarray]:
         base = rng.normal(0, 1, (n, k))
-        base[:, 0] += 3.0 * rng.random(n)  # some confident rows
+        base[np.arange(n), rng.integers(0, k, n)] += rng.uniform(0, 8, n)  # varied confidence
         p = np.exp(base) / np.exp(base).sum(1, keepdims=True)
         y = (p.cumsum(1) > rng.random((n, 1))).argmax(1)  # labels from softmax(base)
         return base * 2.0, y  # reported logits are overconfident by a factor of 2
 
-    val_logits, val_y = draw(600)
-    test_logits, test_y = draw(900)
+    val_logits, val_y = draw(4000)
+    test_logits, test_y = draw(4000)
     run = root / name
     run.mkdir(parents=True)
     np.savez_compressed(
@@ -65,6 +65,9 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     ]
     res = json.loads((out / "lot_f0_ce_s0.json").read_text())
     flat = res["flat"]
+    # T is fitted on one half of validation, thresholds and sets on the other
+    assert res["n_temperature_fit"] + res["n_calibration"] == 4000
+    assert all(row["val"]["n"] == res["n_calibration"] for row in res["selective"])
     # logits were doubled, so the fitted temperature is about 2 and ECE improves
     assert 1.5 < flat["temperature"] < 2.6
     assert flat["ece_ts"] < flat["ece_raw"]

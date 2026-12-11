@@ -1,9 +1,10 @@
 """Post-hoc uncertainty evaluation of every finished CNN run (M2).
 
-For each run with ``logits.npz``: fit a temperature on validation logits, then on
-the test slice report calibration before and after, the risk-coverage trade-off at
-fixed target error rates (thresholds chosen on validation), conformal coverage
-(LAC/APS, marginal/per class) and three-way routing. CPU only.
+For each run with ``logits.npz``: fit a temperature on one half of the validation
+logits; with it fixed, choose selective thresholds and calibrate conformal sets on
+the other half. Then report on the test slice: calibration before and after, the
+risk-coverage trade-off at fixed target error rates, conformal coverage (LAC/APS,
+marginal/per class) and three-way routing. CPU only.
 
 Usage:
     python scripts/evaluate_uncertainty.py runs/cnn --out runs/uncertainty
@@ -80,14 +81,21 @@ def evaluate_run(
     alphas: tuple[float, ...],
     route_alpha: float,
     max_assist: int,
+    split_seed: int = 0,
 ) -> dict[str, Any]:
     """All M2 metrics for one run; ``flat`` holds the scalars used in summaries."""
     z = np.load(logits_path)
-    val_logits, val_y = z["val_logits"], z["val_y"]
+    # Disjoint halves of validation: one fits T, the other calibrates thresholds and
+    # conformal sets with T fixed, so calibration scores stay exchangeable with test.
+    perm = np.random.default_rng(split_seed).permutation(len(z["val_y"]))
+    n_fit = len(perm) // 2
+    fit_idx, cal_idx = np.sort(perm[:n_fit]), np.sort(perm[n_fit:])
+    fit_logits, fit_y = z["val_logits"][fit_idx], z["val_y"][fit_idx]
+    val_logits, val_y = z["val_logits"][cal_idx], z["val_y"][cal_idx]
     test_logits, test_y = z["test_logits"], z["test_y"]
     k = test_logits.shape[1]
 
-    t = fit_temperature(val_logits, val_y)
+    t = fit_temperature(fit_logits, fit_y)
     p_raw, p_ts = softmax(test_logits), softmax(test_logits, t)
     pv_ts = softmax(val_logits, t)
     pred = p_ts.argmax(1)
@@ -144,6 +152,8 @@ def evaluate_run(
     flat.update({key: v for key, v in routing.items() if key != "n"})
 
     return {
+        "n_temperature_fit": n_fit,
+        "n_calibration": len(cal_idx),
         "flat": flat,
         "selective": selective,
         "conformal": conformal,

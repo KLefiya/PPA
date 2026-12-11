@@ -37,7 +37,10 @@ validation slice (lots disjoint from training); evaluation is the test slice.
 python scripts/evaluate_uncertainty.py runs/cnn --out runs/uncertainty
 ```
 
-Per run, the script fits `T` on validation logits and reports, on test:
+Per run, the script splits the validation slice into two random halves (seed 0). It
+fits `T` on the first half. On the second half, with `T` fixed, it chooses the
+selective thresholds and calibrates the conformal sets, so those calibration scores
+stay exchangeable with test scores. It then reports, on test:
 
 - ECE and NLL before and after scaling;
 - AURC;
