@@ -96,6 +96,24 @@ Classical baseline (CPU), after the prepare job:
 sbatch jobs/myriad/sem_classical.sh      # -> runs/sem/classical/summary.md
 ```
 
+## 8. A+ part 2: deep models (GPU)
+
+Compute nodes do not download anything. Once, on the login node, update the venv
+(adds `timm`) and fetch the pre-trained weights into the shared caches:
+
+```bash
+source jobs/myriad/env.sh && pip install --no-cache-dir -e ".[train,dev]"
+python -c "from reliable_adc.sem.models import build_backbone as b; [b(a, True, 224) for a in ('dinov2_vits14', 'resnet50', 'resnet18')]"
+```
+
+Then:
+
+```bash
+sbatch jobs/myriad/sem_fewshot.sh                                   # frozen probes
+N=$(grep -cv '^#' jobs/myriad/manifests/a1_sem.txt)                  # 50 runs
+sbatch --array=1-$N jobs/myriad/train_sem.sh jobs/myriad/manifests/a1_sem.txt
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on

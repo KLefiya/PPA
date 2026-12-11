@@ -6,7 +6,8 @@ from reliable_adc.config import load_config
 from reliable_adc.splits import SCHEMES
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFESTS = sorted((ROOT / "jobs" / "myriad" / "manifests").glob("*.txt"))
+# Wafer-map CNN manifests (m1_*, m2_*); A+ manifests (a1_*) are checked in their own tests.
+MANIFESTS = sorted((ROOT / "jobs" / "myriad" / "manifests").glob("m*.txt"))
 LOSSES = ("ce", "weighted_ce", "focal", "logit_adjusted")
 
 
