@@ -95,6 +95,19 @@ def _lr_lambda(total_steps: int, warmup_steps: int):
     return f
 
 
+def _restore_scaler(scaler: torch.amp.GradScaler, saved: dict) -> None:
+    """Restore GradScaler state, tolerating a change of mixed-precision mode.
+
+    A checkpoint written under bf16 (or without AMP) holds an empty scaler
+    state, which an enabled scaler refuses to load. That happens when a run
+    started before the V100 fp16 fix resumes in fp16; keep the fresh scaler.
+    """
+    if saved:
+        scaler.load_state_dict(saved)
+    elif scaler.is_enabled():
+        log.info("checkpoint has no GradScaler state; starting a fresh scaler")
+
+
 def train(cfg: dict[str, Any]) -> Path:
     """Train according to ``cfg`` and return the run directory."""
     out = Path(cfg["output"]["root"]) / run_name(cfg)
@@ -146,7 +159,7 @@ def train(cfg: dict[str, Any]) -> Path:
         model.load_state_dict(state["model"])
         optimiser.load_state_dict(state["optimiser"])
         scheduler.load_state_dict(state["scheduler"])
-        scaler.load_state_dict(state["scaler"])
+        _restore_scaler(scaler, state["scaler"])
         gen.set_state(state["generator"])
         start_epoch, best_f1 = state["epoch"] + 1, state["best_f1"]
         bad_epochs, history = state["bad_epochs"], state["history"]

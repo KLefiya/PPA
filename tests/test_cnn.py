@@ -12,7 +12,7 @@ from reliable_adc.config import load_config  # noqa: E402
 from reliable_adc.models import build_model  # noqa: E402
 from reliable_adc.training.data import DeviceBatcher, one_hot, random_dihedral  # noqa: E402
 from reliable_adc.training.losses import build_loss, class_weights  # noqa: E402
-from reliable_adc.training.train import train  # noqa: E402
+from reliable_adc.training.train import _restore_scaler, train  # noqa: E402
 
 pytestmark = pytest.mark.torch
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,3 +192,30 @@ def test_autocast_off_on_cpu():
 
     _, dtype = train_mod._autocast(torch.device("cpu"), enabled=True)
     assert dtype is None
+
+
+class _RecordingScaler:
+    def __init__(self, enabled: bool) -> None:
+        self.enabled, self.loaded = enabled, []
+
+    def is_enabled(self) -> bool:
+        return self.enabled
+
+    def load_state_dict(self, state: dict) -> None:
+        if not state and self.enabled:
+            raise RuntimeError("The source state dict is empty")
+        self.loaded.append(state)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_restore_scaler_skips_empty_state_from_bf16_checkpoint(enabled):
+    # a bf16 run saves an empty scaler state; resuming it in fp16 must not crash
+    scaler = _RecordingScaler(enabled)
+    _restore_scaler(scaler, {})  # type: ignore[arg-type]
+    assert scaler.loaded == []
+
+
+def test_restore_scaler_loads_saved_state():
+    scaler = _RecordingScaler(enabled=True)
+    _restore_scaler(scaler, {"scale": 1024.0})  # type: ignore[arg-type]
+    assert scaler.loaded == [{"scale": 1024.0}]
