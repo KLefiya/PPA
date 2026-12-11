@@ -129,6 +129,8 @@ def test_conformal_quantile_finite_sample_rank():
 def test_aps_scores_are_cumulative_mass_in_rank_order():
     p = np.array([[0.1, 0.6, 0.3]])
     np.testing.assert_allclose(score_matrix(p, "aps"), [[1.0, 0.6, 0.9]])
+    # randomised: mass strictly above the class plus u times its own mass
+    np.testing.assert_allclose(score_matrix(p, "aps", np.array([0.5])), [[0.95, 0.3, 0.75]])
     np.testing.assert_allclose(score_matrix(p, "lac"), [[0.9, 0.4, 0.7]])
     with pytest.raises(ValueError):
         score_matrix(p, "raps")  # type: ignore[arg-type]
@@ -215,3 +217,28 @@ def test_routing_by_set_size():
     assert m["assist_hit_rate"] == pytest.approx(0.5)
     with pytest.raises(ValueError):
         route(sets, max_assist=1)
+
+
+def test_randomized_aps_covers_very_confident_class():
+    # class 0 is always right with p ~ 1; the rest is a noisy 3-class problem.
+    # Deterministic APS gives class 0 a score ~1 and drops it from its own set;
+    # randomised APS does not.
+    rng = np.random.default_rng(11)
+    n = 6000
+    confident = rng.random(n) < 0.3
+    logits = rng.normal(0, 1, (n, 4))
+    logits[:, 0] -= 4
+    logits[confident, 0] = 20
+    p = softmax(logits)
+    y = np.where(
+        confident,
+        0,
+        1 + (p[:, 1:].cumsum(1) / p[:, 1:].sum(1, keepdims=True) > rng.random((n, 1))).argmax(1),
+    )
+    cal, test = slice(0, 3000), slice(3000, n)
+    for randomized, ok in ((False, False), (True, True)):
+        q = calibrate(p[cal], y[cal], 0.1, score="aps", randomized=randomized)
+        m = set_metrics(predict_sets(p[test], q, score="aps", randomized=randomized), y[test])
+        assert (m["per_class_coverage"][0] > 0.85) is ok
+        if randomized:
+            assert abs(m["coverage"] - 0.9) < 0.03

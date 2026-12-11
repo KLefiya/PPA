@@ -49,6 +49,8 @@ CALIBRATION_COLUMNS = (
     "risk_at_5pct",
 )
 CONFORMAL_COLUMNS = (
+    "lac_marg_a01_cov",
+    "lac_marg_a01_size",
     "lac_marg_a10_cov",
     "lac_marg_a10_size",
     "lac_cls_a10_cov",
@@ -140,15 +142,21 @@ def evaluate_run(
                 q = calibrate(pv_ts, val_y, alpha, score=score, class_conditional=cls)
                 sets = predict_sets(p_ts, q, score=score)
                 m = set_metrics(sets, test_y)
-                conformal.append(
-                    {"alpha": alpha, "score": score, "class_conditional": cls, "test": m}
-                )
+                entry: dict[str, Any] = {
+                    "alpha": alpha,
+                    "score": score,
+                    "class_conditional": cls,
+                    "test": m,
+                }
+                if score == "lac" and not cls:
+                    entry["routing"] = routing_metrics(sets, test_y, route(sets, max_assist))
+                conformal.append(entry)
                 tag = f"{score}_{'cls' if cls else 'marg'}_a{round(alpha * 100):02d}"
                 flat[f"{tag}_cov"] = m["coverage"]
                 flat[f"{tag}_size"] = m["mean_size"]
                 flat[f"{tag}_min_class_cov"] = m["min_class_coverage"]
                 if score == "lac" and not cls and alpha == route_alpha:
-                    routing = routing_metrics(sets, test_y, route(sets, max_assist))
+                    routing = entry["routing"]
     flat.update({key: v for key, v in routing.items() if key != "n"})
 
     return {
@@ -182,7 +190,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, default=Path("runs/uncertainty"))
     parser.add_argument("--targets", type=float, nargs="+", default=[0.005, 0.01, 0.02, 0.05])
     parser.add_argument("--alphas", type=float, nargs="+", default=[0.01, 0.05, 0.1])
-    parser.add_argument("--route-alpha", type=float, default=0.05)
+    # below the models' error rate (~2%), so sets can hold more than one class
+    parser.add_argument("--route-alpha", type=float, default=0.01)
     parser.add_argument("--max-assist", type=int, default=3)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")

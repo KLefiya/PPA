@@ -29,7 +29,9 @@ validation slice (lots disjoint from training); evaluation is the test slice.
   calibration draws when calibration and test data are exchangeable. The
   class-conditional variant gives that per class. Lot shift and the S3 split
   break exchangeability; M2 reports how far coverage falls.
-- APS is non-randomised, so sets are deterministic and slightly conservative.
+- APS is randomised by default (Romano et al.). The deterministic variant drops very
+  confident true classes from their own sets; on the lot split it covered Edge-Ring
+  only 27–41% of the time.
 
 ## Running it
 
@@ -48,7 +50,7 @@ stay exchangeable with test scores. It then reports, on test:
   thresholds chosen on validation, both empirical and bound-based;
 - conformal coverage, set size and worst-class coverage for α ∈ {0.01, 0.05, 0.1},
   LAC/APS, marginal and per class;
-- three-way routing from LAC sets at α = 0.05:
+- three-way routing from LAC sets at α = 0.01 (summary) and at every α (JSON):
   - **auto**: the set has one class;
   - **assist**: the set has 2–3 classes;
   - **manual**: the set is empty or larger.
