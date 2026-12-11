@@ -1,0 +1,57 @@
+import numpy as np
+
+from reliable_adc.uncertainty.calibration import softmax
+from reliable_adc.uncertainty.selective import evaluate_threshold, threshold_for_risk
+from reliable_adc.uncertainty.shift import bbsd_pvalue, detection_rate, few_label_recalibration
+
+
+def _data(n: int, rng: np.random.Generator, shift: float = 0.0):
+    """3-class Gaussian-logit data; ``shift`` blurs class 0 (a conditional shift)."""
+    y = rng.choice(3, size=n, p=[0.7, 0.2, 0.1])
+    logits = rng.normal(0, 1, (n, 3))
+    logits[np.arange(n), y] += 4.0
+    blur = (y == 0) & (rng.random(n) < shift)
+    logits[blur, 0] -= 4.0  # these class-0 wafers now look ambiguous
+    return softmax(logits), y
+
+
+def test_bbsd_false_alarm_and_power():
+    rng = np.random.default_rng(0)
+    ref, _ = _data(4000, rng)
+    same, _ = _data(4000, rng)
+    shifted, _ = _data(4000, rng, shift=0.4)
+    assert bbsd_pvalue(ref, same) > 0.01
+    assert bbsd_pvalue(ref, shifted) < 1e-6
+    assert detection_rate(ref, same, 200, n_batches=60) <= 0.1
+    assert detection_rate(ref, shifted, 200, n_batches=60) >= 0.9
+    # bigger batches find a smaller shift more often
+    mild, _ = _data(8000, rng, shift=0.05)
+    assert detection_rate(ref, mild, 1000, n_batches=40) > detection_rate(
+        ref, mild, 50, n_batches=40
+    )
+    assert np.isnan(detection_rate(ref, same, 10_000))
+
+
+def test_few_labels_restore_the_risk_target_that_source_calibration_breaks():
+    rng = np.random.default_rng(1)
+    p_src, y_src = _data(5000, rng)
+    p_new, y_new = _data(30000, rng, shift=0.3)
+    conf_s, corr_s = p_src.max(1), p_src.argmax(1) == y_src
+    # calibrated on the source, the 2% target breaks on the shifted data
+    thr = threshold_for_risk(conf_s, corr_s, 0.02)
+    broken = evaluate_threshold(p_new.max(1), p_new.argmax(1) == y_new, thr)
+    assert broken["risk"] > 0.04
+
+    small = few_label_recalibration(
+        p_new, y_new, 300, target_risk=0.02, alphas=(0.1,), route_alpha=0.1, repeats=20
+    )
+    big = few_label_recalibration(
+        p_new, y_new, 3000, target_risk=0.02, alphas=(0.1,), route_alpha=0.1, repeats=20
+    )
+    # with labels from the new data the target holds again; the bound rarely breaks it
+    assert big["emp_risk_mean"] < 0.025
+    assert big["bound_violation_rate"] <= 0.15
+    assert abs(big["lac_a10_cov_mean"] - 0.9) < 0.02
+    # more labels buy more automation at the same guarantee
+    assert big["bound_cov_mean"] > small["bound_cov_mean"]
+    assert {"auto_share_mean", "auto_purity_p90", "emp_violation_rate"} <= big.keys()

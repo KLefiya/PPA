@@ -41,6 +41,7 @@ from reliable_adc.uncertainty.selective import (
     risk_coverage,
     threshold_for_risk,
 )
+from reliable_adc.uncertainty.shift import detection_rate, few_label_recalibration
 
 log = logging.getLogger("evaluate_uncertainty")
 
@@ -84,6 +85,17 @@ LABEL_SHIFT_COLUMNS = (
     "auto_share",
     "auto_purity",
     "assist_share",
+)
+
+DETECTION_BATCHES = (25, 100, 500)
+FEW_LABEL_SIZES = (100, 300, 1000, 3000)
+SHIFT_COLUMNS = (
+    *(f"detect_n{b}" for b in DETECTION_BATCHES),
+    *(f"fl{m}_bound_cov_mean" for m in FEW_LABEL_SIZES),
+    *(f"fl{m}_bound_risk_p90" for m in FEW_LABEL_SIZES),
+    "fl1000_lac_a10_cov_mean",
+    "fl1000_auto_share_mean",
+    "fl1000_auto_purity_mean",
 )
 
 
@@ -264,6 +276,38 @@ def evaluate_run(
             if key in label_shift[name]:
                 flat[f"ls_{name}_{key}"] = label_shift[name][key]
 
+    # Would the shift be noticed from outputs alone, and how many reviewed wafers
+    # of the new data bring the 1% guarantee back?
+    detection = {
+        f"n{b}": detection_rate(pv_ts, p_ts, b, n_batches=100, seed=b) for b in DETECTION_BATCHES
+    }
+    for b in DETECTION_BATCHES:
+        flat[f"detect_n{b}"] = detection[f"n{b}"]
+    few_label = []
+    for m in FEW_LABEL_SIZES:
+        if 2 * m > len(test_y):
+            continue
+        fl = few_label_recalibration(
+            p_ts,
+            test_y,
+            m,
+            target_risk=0.01,
+            alphas=tuple(sorted({route_alpha, *(a for a in (0.1,) if a in alphas)})),
+            route_alpha=route_alpha,
+            max_assist=max_assist,
+            seed=m,
+        )
+        few_label.append(fl)
+        for key in (
+            "bound_cov_mean",
+            "bound_risk_p90",
+            "lac_a10_cov_mean",
+            "auto_share_mean",
+            "auto_purity_mean",
+        ):
+            if key in fl:
+                flat[f"fl{m}_{key}"] = fl[key]
+
     return {
         "n_temperature_fit": n_fit,
         "n_calibration": len(cal_idx),
@@ -272,6 +316,8 @@ def evaluate_run(
         "conformal": conformal,
         "routing": {"alpha": route_alpha, "score": "lac", "max_assist": max_assist, **routing},
         "label_shift": label_shift,
+        "shift_detection": {"level": 0.05, "n_batches": 100, "rate": detection},
+        "few_label": few_label,
         "risk_coverage_test": _curve(conf, correct),
         "risk_coverage_val": _curve(val_conf, val_correct),
     }
@@ -287,6 +333,9 @@ def _summary(records: dict[str, list[dict[str, Any]]]) -> str:
         ):
             present = [c for c in cols if all(c in r["metrics"] for r in recs)]
             parts.append(f"### {title}\n\n{markdown_table(aggregate(recs, present), present)}\n")
+        present = [c for c in SHIFT_COLUMNS if all(c in r["metrics"] for r in recs)]
+        table = markdown_table(aggregate(recs, present), present)
+        parts.append(f"### Shift detection and few-label recalibration\n\n{table}\n")
         for name in LABEL_SHIFT_METHODS:
             cols = [f"ls_{name}_{c}" for c in LABEL_SHIFT_COLUMNS]
             present = [c for c in cols if all(c in r["metrics"] for r in recs)]

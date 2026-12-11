@@ -10,6 +10,7 @@ validation slice (lots disjoint from training); evaluation is the test slice.
 | `selective` | Accept a prediction when its confidence clears a threshold | risk–coverage curve, AURC, threshold for a target error rate |
 | `conformal` | Split conformal sets with LAC or APS scores, marginal or per class | coverage, mean set size, per-class coverage |
 | `routing` | Auto / assist / manual from conformal set size | route shares, auto purity |
+| `shift` | Detect a shift from outputs (BBSD); recalibrate on a few labelled wafers of the new data | detection rate by batch size; guarantees vs labels spent |
 | `labelshift` | Estimate the new class mix from unlabelled outputs (EM, BBSE); reweight probabilities, risk thresholds and conformal sets | prior error, adapted metrics |
 
 ## Fab vocabulary
@@ -82,3 +83,25 @@ then reports:
 
 Under S1/S2 the estimated prior should barely move, which makes those splits the
 sanity check.
+
+### Result: S3 is not only label shift
+
+On S3, estimating the prior without labels made things worse. EM put Edge-Loc at
+24–33% when the truth is 2.4%, pulled there by the model's own `none` → Edge-Loc
+errors, and CE accuracy fell from 0.79 to 0.65. Even the true prior left a 1% risk
+target at 8.5–14% realised risk. The look of each class changes too (`p(x | y)`),
+so unlabelled reweighting cannot restore the guarantees. On S2, all three priors
+are within 0.01 L1 of the truth and change nothing, as expected.
+
+## Shift detection and few-label recalibration
+
+- **Detection** (`detect_n{25,100,500}`): the share of random test batches of that
+  size that BBSD flags at level 0.05, against the calibration half. On S1/S2 this
+  is the false-alarm rate. On S3 it is the power: how small a batch is enough to
+  notice the shift from outputs alone.
+- **Few-label recalibration** (`fl{m}_*`): draw `m` ∈ {100, 300, 1000, 3000} random
+  test wafers as if reviewed, and refit the 1% risk threshold (empirical and
+  bound-based) and LAC sets on them only. Evaluate on the rest, over 20 draws.
+  The mean coverage at the bound-based threshold is the automation rate that `m`
+  labels buy with the guarantee back. The 90th-percentile realised risk shows
+  the bad draws.
