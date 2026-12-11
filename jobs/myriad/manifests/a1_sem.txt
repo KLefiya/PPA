@@ -1,0 +1,54 @@
+# A+ SEM classifiers: one GPU task per line (overrides for configs/sem/base.yaml).
+# Main models: DINOv2 ViT-S fine-tuned, ImageNet ResNet-50 fine-tuned, ResNet-18 from scratch.
+model.arch=dinov2_vits14 split.fold=0
+model.arch=dinov2_vits14 split.fold=1
+model.arch=dinov2_vits14 split.fold=2
+model.arch=dinov2_vits14 split.fold=3
+model.arch=dinov2_vits14 split.fold=4
+model.arch=resnet50 split.fold=0
+model.arch=resnet50 split.fold=1
+model.arch=resnet50 split.fold=2
+model.arch=resnet50 split.fold=3
+model.arch=resnet50 split.fold=4
+model.arch=resnet18 split.fold=0 model.pretrained=false train.backbone_lr_mult=1.0 train.lr=1.0e-3
+model.arch=resnet18 split.fold=1 model.pretrained=false train.backbone_lr_mult=1.0 train.lr=1.0e-3
+model.arch=resnet18 split.fold=2 model.pretrained=false train.backbone_lr_mult=1.0 train.lr=1.0e-3
+model.arch=resnet18 split.fold=3 model.pretrained=false train.backbone_lr_mult=1.0 train.lr=1.0e-3
+model.arch=resnet18 split.fold=4 model.pretrained=false train.backbone_lr_mult=1.0 train.lr=1.0e-3
+# Deep ensemble: 4 more DINOv2 seeds per fold.
+model.arch=dinov2_vits14 split.fold=0 seed=1
+model.arch=dinov2_vits14 split.fold=1 seed=1
+model.arch=dinov2_vits14 split.fold=2 seed=1
+model.arch=dinov2_vits14 split.fold=3 seed=1
+model.arch=dinov2_vits14 split.fold=4 seed=1
+model.arch=dinov2_vits14 split.fold=0 seed=2
+model.arch=dinov2_vits14 split.fold=1 seed=2
+model.arch=dinov2_vits14 split.fold=2 seed=2
+model.arch=dinov2_vits14 split.fold=3 seed=2
+model.arch=dinov2_vits14 split.fold=4 seed=2
+model.arch=dinov2_vits14 split.fold=0 seed=3
+model.arch=dinov2_vits14 split.fold=1 seed=3
+model.arch=dinov2_vits14 split.fold=2 seed=3
+model.arch=dinov2_vits14 split.fold=3 seed=3
+model.arch=dinov2_vits14 split.fold=4 seed=3
+model.arch=dinov2_vits14 split.fold=0 seed=4
+model.arch=dinov2_vits14 split.fold=1 seed=4
+model.arch=dinov2_vits14 split.fold=2 seed=4
+model.arch=dinov2_vits14 split.fold=3 seed=4
+model.arch=dinov2_vits14 split.fold=4 seed=4
+# Few-shot fine-tuning of DINOv2 (shots per class).
+model.arch=dinov2_vits14 split.fold=0 split.shots_per_class=5
+model.arch=dinov2_vits14 split.fold=1 split.shots_per_class=5
+model.arch=dinov2_vits14 split.fold=2 split.shots_per_class=5
+model.arch=dinov2_vits14 split.fold=3 split.shots_per_class=5
+model.arch=dinov2_vits14 split.fold=4 split.shots_per_class=5
+model.arch=dinov2_vits14 split.fold=0 split.shots_per_class=10
+model.arch=dinov2_vits14 split.fold=1 split.shots_per_class=10
+model.arch=dinov2_vits14 split.fold=2 split.shots_per_class=10
+model.arch=dinov2_vits14 split.fold=3 split.shots_per_class=10
+model.arch=dinov2_vits14 split.fold=4 split.shots_per_class=10
+model.arch=dinov2_vits14 split.fold=0 split.shots_per_class=20
+model.arch=dinov2_vits14 split.fold=1 split.shots_per_class=20
+model.arch=dinov2_vits14 split.fold=2 split.shots_per_class=20
+model.arch=dinov2_vits14 split.fold=3 split.shots_per_class=20
+model.arch=dinov2_vits14 split.fold=4 split.shots_per_class=20

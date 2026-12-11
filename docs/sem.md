@@ -67,3 +67,46 @@ in the `logits.npz` layout of the CNN runs (plus `novel_*` keys). The M2 functio
 (temperature scaling, selective prediction, conformal sets) work on these arrays
 directly; the wafer-map driver `evaluate_uncertainty.py` does not, because it reads
 lot ids, so the SEM reliability layer gets its own driver script.
+
+## Deep models
+
+`sem/train.py`, run by `scripts/train_sem.py` with `configs/sem/base.yaml`:
+
+| model | pre-training | what it tests |
+|---|---|---|
+| DINOv2 ViT-S/14 | self-supervised, 142M natural images | the main model; do generic foundation features transfer to SEM? |
+| ResNet-50 | ImageNet, supervised | the conventional transfer baseline |
+| ResNet-18 | none (from scratch) | what pre-training buys on 3,600 training images |
+
+Grayscale images are replicated to three channels, resized to 224 px and normalised
+with ImageNet statistics. Fine-tuning uses AdamW, a 10x lower learning rate for the
+pre-trained backbone than for the new head, cosine decay with warm-up, square-root
+inverse-frequency class weights (class 3 is 87% of the data), and early stopping on
+validation macro-F1. Augmentation: all 8 rotations and flips (review images have
+no preferred orientation), brightness and contrast jitter, Gaussian noise.
+
+Each run saves validation, test and novel logits, penultimate embeddings (for
+Mahalanobis and kNN novelty scores), and test logits under imaging shifts.
+
+### Imaging shift
+
+`sem/corruptions.py` applies what a different tool or recipe changes, at three
+severities and identically for every model: sensor noise (σ 6/12/24 grey levels),
+lower contrast (×0.75/0.55/0.35), defocus blur (σ 1/2/3 px) and a charging-like
+brightness ramp (±15/35/60 at the edges). The point is not robustness for its own
+sake but whether calibration and the routing guarantees from M2 survive the shift.
+
+### Few-shot
+
+Two views of label efficiency on the four closed classes:
+
+- **Frozen probes** (`scripts/extract_sem_features.py`, `scripts/run_fewshot.py`):
+  DINOv2 and ResNet-50 embeddings, L2-normalised; cosine kNN and balanced logistic
+  regression with 1, 2, 5, 10, 20, 50 shots per class (20 random draws each) and all
+  training images.
+- **Fine-tuning** DINOv2 on 5, 10 and 20 shots per class.
+
+The reference point is IBM's report that a fine-tuned ViT reached over 90% accuracy
+with 5-15 images per class on their own SEM data
+([arXiv:2506.03345](https://arxiv.org/abs/2506.03345)); different data, so the numbers
+are not directly comparable.
