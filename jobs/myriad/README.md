@@ -116,6 +116,12 @@ sbatch --array=1-$N jobs/myriad/train_sem.sh jobs/myriad/manifests/a1_sem.txt
 sbatch --array=1-5 jobs/myriad/train_unet.sh jobs/myriad/manifests/a1_unet.txt   # segmentation
 ```
 
+## 9. A+ reliability layer (CPU, after the SEM runs)
+
+```bash
+sbatch jobs/myriad/sem_reliability.sh    # -> runs/sem_reliability/summary.md
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on

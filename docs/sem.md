@@ -124,3 +124,22 @@ mask. Early stopping on validation Dice.
 Reported on the closed-set test images, against the classical threshold mask from
 the baseline: Dice and IoU on images that contain a defect (overall and per class),
 and on class 6 the share of images where the prediction is correctly empty.
+
+## Reliability layer
+
+`sem/reliability.py`, run by `scripts/evaluate_sem_reliability.py` over every run
+under `runs/sem` (classical folds, deep runs, and seed ensembles built from runs that
+differ only in their seed). It reuses the M2 functions unchanged on saved outputs:
+
+1. the validation slice is split into stratified halves: one fits a temperature, the
+   other sets selective thresholds and conformal quantiles with that temperature;
+2. closed-set test: macro-F1, ECE before and after temperature scaling, realised
+   risk and coverage at 1%, 2% and 5% target error, LAC conformal coverage and set
+   size at 90% and 95%, and the auto / assist / manual routing from M2;
+3. novel defects (classes 2 and 5, never trained on): the share that the 1% rule or
+   a singleton conformal set would auto-classify (each is an error by definition),
+   and AUROC against closed-set test images for four novelty scores: maximum
+   softmax probability, energy, Mahalanobis distance with a tied covariance on the
+   embeddings, and cosine distance to the 10th nearest training embedding;
+4. imaging shift: macro-F1, ECE, and the realised risk of the 1% threshold chosen on
+   clean data, on each corrupted copy of the test set.
