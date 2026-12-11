@@ -69,6 +69,16 @@ N=$(grep -cv '^#' jobs/myriad/manifests/m2_ensemble.txt)
 sbatch --array=1-$N --constraint="L|U|V|F" jobs/myriad/train_cnn.sh jobs/myriad/manifests/m2_ensemble.txt
 ```
 
+## 6. A+ part 1: reference-comparison inspection (CPU)
+
+```bash
+git clone --depth 1 https://github.com/tangsanli5201/DeepPCB data/raw/DeepPCB
+source jobs/myriad/env.sh && pip install --no-cache-dir -e ".[train,dev]"   # adds OpenCV
+sbatch jobs/myriad/refcompare.sh
+```
+
+Send back `runs/refcompare/summary.md` and `results.json`. See `docs/inspection.md`.
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on
