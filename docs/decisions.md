@@ -106,3 +106,20 @@ how many reviewed wafers of the new data restore the 1% risk guarantee.
 prior leaves 8.5–14% risk at a 1% target, and estimated priors make it worse.
 A fab already reviews some wafers. The useful questions are when to raise an alarm
 and how many reviews to spend, which turns the method into an operating cost.
+
+## M2-5 Deep ensembles of five seeds, built from saved logits
+
+**Decision:** train seeds 1-4 for the official-split runs (CE, weighted CE, focal)
+and for the lot fold-0 CE control; combine them with M1's seed 0 by averaging
+softmax outputs, and store the result as one more run's `logits.npz`.
+
+**Why:** round 3 showed that few-label recalibration restores the guarantees but
+leaves about 60% of official-split wafers for people. That share is set by how well
+the model ranks its own errors, which post-hoc methods cannot change. Ensembles are
+the strongest standard fix for confidence under shift (Ovadia et al., 2019) and
+need nothing new in training. Storing them as logits keeps every post-hoc method
+unchanged. MC dropout is left out: the ResNet-18 here has no dropout, so it would
+need new training runs of a different model.
+
+**Check:** the ensemble's few-label auto share on the official split, against the
+single models' 38-42% at 1,000 labels.

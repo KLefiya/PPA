@@ -377,6 +377,8 @@ def main(argv: list[str] | None = None) -> None:
         result["scheme"] = cfg["split"]["scheme"]
         (args.out / f"{run.name}.json").write_text(json.dumps(result, indent=1))
         key = f"{cfg['model']['arch']} / {cfg['loss']['name']} / {Path(cfg['data']['path']).stem}"
+        if cfg.get("ensemble"):
+            key += f" / ensemble of {len(cfg['ensemble']['members'])}"
         groups[key].append({"scheme": cfg["split"]["scheme"], "metrics": result["flat"]})
         f = result["flat"]
         log.info(

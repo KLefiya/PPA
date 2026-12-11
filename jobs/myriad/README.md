@@ -60,6 +60,15 @@ It reads every `runs/cnn/*/logits.npz`, writes one JSON per run and
 `logs/ppa_uncertainty_<jobid>.out`. Send back `summary.md`; the per-run JSON files
 (risk-coverage curves, conformal details) are small too. See `docs/uncertainty.md`.
 
+Deep ensembles: train seeds 1-4 of the official runs and the lot fold-0 CE control
+(16 GPU tasks), then rerun the uncertainty job. It first combines every group of
+finished seeds into `runs/cnn/<run>_ens<n>/` (`scripts/ensemble_runs.py`).
+
+```bash
+N=$(grep -cv '^#' jobs/myriad/manifests/m2_ensemble.txt)
+sbatch --array=1-$N --constraint="L|U|V|F" jobs/myriad/train_cnn.sh jobs/myriad/manifests/m2_ensemble.txt
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on

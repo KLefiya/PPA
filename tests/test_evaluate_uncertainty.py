@@ -16,7 +16,9 @@ def _script(name: str):
     return module
 
 
-def _fake_run(root: Path, name: str, scheme: str, seed: int, *, done: bool = True) -> None:
+def _fake_run(
+    root: Path, name: str, scheme: str, seed: int, *, done: bool = True, ensemble: bool = False
+) -> None:
     rng = np.random.default_rng(seed)
     k = 9
 
@@ -44,6 +46,8 @@ def _fake_run(root: Path, name: str, scheme: str, seed: int, *, done: bool = Tru
         "data": {"path": "data/processed/wm811k_pad64.npz"},
         "split": {"scheme": scheme, "fold": 0},
     }
+    if ensemble:
+        cfg["ensemble"] = {"members": [f"{name}_s{i}" for i in range(5)]}
     (run / "config.yaml").write_text(yaml.safe_dump(cfg))
     if done:
         (run / "done.json").write_text("{}")
@@ -55,12 +59,14 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     _fake_run(runs, "lot_f1_ce_s0", "lot", 1)
     _fake_run(runs, "official_f0_ce_s0", "official", 2)
     _fake_run(runs, "lot_f2_ce_s0", "lot", 3, done=False)
+    _fake_run(runs, "official_f0_ce_ens5", "official", 4, ensemble=True)
     out = tmp_path / "unc"
     _script("evaluate_uncertainty").main([str(runs), "--out", str(out)])
 
     assert sorted(p.name for p in out.glob("*.json")) == [
         "lot_f0_ce_s0.json",
         "lot_f1_ce_s0.json",
+        "official_f0_ce_ens5.json",
         "official_f0_ce_s0.json",
     ]
     res = json.loads((out / "lot_f0_ce_s0.json").read_text())
@@ -102,3 +108,5 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     assert "Label-shift adaptation: em" in summary
     assert "Shift detection and few-label recalibration" in summary
     assert "| lot | 2 |" in summary and "| official | 1 |" in summary
+    # ensembles get their own section instead of joining the single models
+    assert "## resnet18 / ce / wm811k_pad64 / ensemble of 5" in summary
