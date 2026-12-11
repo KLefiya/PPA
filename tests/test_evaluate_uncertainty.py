@@ -74,6 +74,11 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     # validation and test come from the same distribution here: targets roughly hold
     assert flat["risk_at_5pct"] <= 0.08
     assert abs(flat["lac_marg_a10_cov"] - 0.9) < 0.05
+    # no shift between validation and test: the estimated prior barely moves
+    ls = res["label_shift"]
+    assert set(ls) >= {"em", "bbse", "oracle", "source_prior", "true_prior"}
+    assert ls["em"]["prior_l1"] < 0.1 and ls["oracle"]["prior_l1"] < 0.01
+    assert abs(ls["oracle"]["lac_a10_cov"] - 0.9) < 0.05
     lac_marg = [c for c in res["conformal"] if c["score"] == "lac" and not c["class_conditional"]]
     assert all("routing" in c for c in lac_marg)
     # at alpha = 0.01, below the error rate, short lists appear and go to assist
@@ -90,4 +95,5 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
 
     summary = (out / "summary.md").read_text()
     assert "resnet18 / ce / wm811k_pad64" in summary
+    assert "Label-shift adaptation: em" in summary
     assert "| lot | 2 |" in summary and "| official | 1 |" in summary

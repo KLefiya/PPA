@@ -9,6 +9,8 @@ validation slice (lots disjoint from training); evaluation is the test slice.
 | `calibration` | Temperature scaling: one `T` fitted by NLL on validation logits | calibrated probabilities, same argmax |
 | `selective` | Accept a prediction when its confidence clears a threshold | risk–coverage curve, AURC, threshold for a target error rate |
 | `conformal` | Split conformal sets with LAC or APS scores, marginal or per class | coverage, mean set size, per-class coverage |
+| `routing` | Auto / assist / manual from conformal set size | route shares, auto purity |
+| `labelshift` | Estimate the new class mix from unlabelled outputs (EM, BBSE); reweight probabilities, risk thresholds and conformal sets | prior error, adapted metrics |
 
 ## Fab vocabulary
 
@@ -56,3 +58,27 @@ stay exchangeable with test scores. It then reports, on test:
   - **manual**: the set is empty or larger.
 
   It reports the share of each route and the purity of the auto route.
+
+## Label shift (the official split)
+
+The first M2 run showed every guarantee failing on S3: a 1% risk target gave 13–20%
+realised risk, and 90% LAC sets covered 33–39%. S3 is mainly a label shift. In
+official training, `none` is 68% and Edge-Ring 16%; in official test they are 93%
+and under 1%. The evaluation therefore adds three versions of the class prior for
+the new data:
+
+- `em`: Saerens et al. EM on the test outputs (no labels);
+- `bbse`: black-box shift estimation from the confusion matrix on the
+  temperature-fit half;
+- `oracle`: the true test prior, as an upper bound.
+
+With `w = π_test / π_source`, it reweights probabilities and the calibration half,
+then reports:
+
+- accuracy, macro-F1 and ECE;
+- importance-weighted risk thresholds;
+- label-shift conformal sets (Podkopaev and Ramdas, 2021);
+- routing.
+
+Under S1/S2 the estimated prior should barely move, which makes those splits the
+sanity check.

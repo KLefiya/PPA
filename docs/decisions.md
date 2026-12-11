@@ -85,3 +85,14 @@ run on the logits saved by M1 training, on CPU.
 **Why:** they need no retraining, so every M1 run can be evaluated at once and
 the comparison across losses is free. Methods that need new training (deep
 ensembles, MC dropout, Laplace) come after, and are judged against this baseline.
+
+## M2-3 Treat the official split as label shift first
+
+**Decision:** adapt to S3 by estimating the test class prior from unlabelled
+outputs (EM, BBSE) and reweighting, before trying lot-grouped calibration.
+**Alternative:** lot-grouped conformal calibration, as first planned.
+**Why:** S2 showed that new lots alone do not break calibration. The S3 failure
+lines up with its class mix: `none` goes from 68% to 93%, Edge-Ring from 16% to
+under 1%, and the CE model's main S3 error is `none` read as Edge-Loc. A prior
+estimate needs only the model's outputs on a new batch, which a fab has without
+waiting for review labels.
