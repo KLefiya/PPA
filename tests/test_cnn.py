@@ -153,3 +153,31 @@ def test_summary_separates_resize_variants(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert "resnet18 / ce / wm811k_pad64" in out
     assert "resnet18 / ce / wm811k_stretch64" in out
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_bf16_check_excludes_emulation(monkeypatch, native):
+    from reliable_adc.training import train as train_mod
+
+    def fake_is_bf16_supported(including_emulation=True):
+        return native or including_emulation  # V100: True only with emulation
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", fake_is_bf16_supported)
+    assert train_mod.native_bf16_supported() is native
+
+
+@pytest.mark.parametrize(("native", "expected"), [(True, "bfloat16"), (False, "float16")])
+def test_autocast_dtype_follows_native_bf16(monkeypatch, native, expected):
+    from reliable_adc.training import train as train_mod
+
+    monkeypatch.setattr(train_mod, "native_bf16_supported", lambda: native)
+    _, dtype = train_mod._autocast(torch.device("cuda"), enabled=True)
+    assert dtype == getattr(torch, expected)
+
+
+def test_autocast_off_on_cpu():
+    from reliable_adc.training import train as train_mod
+
+    _, dtype = train_mod._autocast(torch.device("cpu"), enabled=True)
+    assert dtype is None

@@ -51,10 +51,26 @@ def resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
+def native_bf16_supported() -> bool:
+    """True only if the GPU runs bf16 in hardware (Ampere, sm_80, and newer).
+
+    ``torch.cuda.is_bf16_supported()`` defaults to ``including_emulation=True`` and
+    returns True on V100 (sm_70), where bf16 is emulated in software. On Myriad that
+    made V100 epochs 25-60x slower than on A100, so emulation is excluded explicitly.
+    """
+    if not torch.cuda.is_available():
+        return False
+    try:
+        return bool(torch.cuda.is_bf16_supported(including_emulation=False))
+    except TypeError:  # older torch without the argument
+        major, _ = torch.cuda.get_device_capability()
+        return major >= 8
+
+
 def _autocast(device: torch.device, enabled: bool) -> tuple[Any, torch.dtype | None]:
     if not enabled or device.type != "cuda":
         return nullcontext(), None
-    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    dtype = torch.bfloat16 if native_bf16_supported() else torch.float16
     return torch.autocast("cuda", dtype=dtype), dtype
 
 
@@ -117,6 +133,8 @@ def train(cfg: dict[str, Any]) -> Path:
     warmup = max(1, int(float(tcfg.get("warmup_epochs", 1)) * train_b.n_batches()))
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, _lr_lambda(steps, warmup))
     ctx, amp_dtype = _autocast(device, amp)
+    if device.type == "cuda":
+        log.info("GPU %s | mixed precision: %s", torch.cuda.get_device_name(device), amp_dtype)
     scaler = torch.amp.GradScaler("cuda", enabled=amp_dtype == torch.float16)
     gen = torch.Generator().manual_seed(int(cfg["seed"]))
 
