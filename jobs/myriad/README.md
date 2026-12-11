@@ -90,6 +90,12 @@ sbatch jobs/myriad/prepare_carinthia.sh
 
 Send back `data/processed/carinthia_report.json`. See `docs/sem.md`.
 
+Classical baseline (CPU), after the prepare job:
+
+```bash
+sbatch jobs/myriad/sem_classical.sh      # -> runs/sem/classical/summary.md
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on
