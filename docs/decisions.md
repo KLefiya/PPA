@@ -96,3 +96,13 @@ lines up with its class mix: `none` goes from 68% to 93%, Edge-Ring from 16% to
 under 1%, and the CE model's main S3 error is `none` read as Edge-Loc. A prior
 estimate needs only the model's outputs on a new batch, which a fab has without
 waiting for review labels.
+
+## M2-4 After a shift: detect from outputs, recalibrate with a few labels
+
+**Decision:** report how quickly a shift is detected from model outputs (BBSD), and
+how many reviewed wafers of the new data restore the 1% risk guarantee.
+**Alternative:** keep looking for an unlabelled correction.
+**Why:** M2-3 showed S3 changes `p(x | y)`, not only the class mix. Even the true
+prior leaves 8.5–14% risk at a 1% target, and estimated priors make it worse.
+A fab already reviews some wafers. The useful questions are when to raise an alarm
+and how many reviews to spend, which turns the method into an operating cost.
