@@ -5,7 +5,8 @@ Usage:
         --folds data/processed/carinthia_folds.npz --out runs/sem/classical --n-jobs 8
 
 Per fold, writes ``fold<k>/logits.npz`` (log-probabilities for val, test and the
-novel rare-class images, in the format the uncertainty code reads) and
+novel rare-class images; the same keys as the CNN runs plus ``novel_*``, read by the
+SEM reliability script rather than the wafer-map ``evaluate_uncertainty.py``) and
 ``fold<k>/metrics.json``. Also ``results.json`` and ``summary.md`` with mean ± std
 over folds, plus threshold-segmentation Dice against Carinthia-S masks.
 """
@@ -13,6 +14,7 @@ over folds, plus threshold-segmentation Dice against Carinthia-S masks.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -30,15 +32,29 @@ log = logging.getLogger("run_sem_classical")
 _EPS = 1e-12
 
 
-def features_cached(x: np.ndarray, cache: Path, n_jobs: int) -> tuple[np.ndarray, np.ndarray]:
+def images_identity(x: np.ndarray, names: np.ndarray) -> str:
+    """Hash of the images, their order and their names, so a cache never outlives its data."""
+    h = hashlib.blake2b(digest_size=16)
+    h.update(np.asarray(x.shape, dtype=np.int64).tobytes())
+    h.update(np.ascontiguousarray(x).tobytes())
+    h.update("\n".join(str(n) for n in names).encode())
+    h.update(",".join(FEATURE_NAMES).encode())
+    return h.hexdigest()
+
+
+def features_cached(
+    x: np.ndarray, names: np.ndarray, cache: Path, n_jobs: int
+) -> tuple[np.ndarray, np.ndarray]:
+    identity = images_identity(x, names)
     if cache.exists():
         with np.load(cache) as z:
-            if z["features"].shape == (len(x), len(FEATURE_NAMES)):
+            if "identity" in z.files and str(z["identity"]) == identity:
                 return z["features"], z["masks"]
+        log.info("%s was built for different images; recomputing", cache)
     out = Parallel(n_jobs=n_jobs)(delayed(extract)(im) for im in x)
     feats = np.stack([f for f, _ in out])
     masks = np.stack([m for _, m in out]).astype(np.uint8)
-    np.savez_compressed(cache, features=feats, masks=masks)
+    np.savez_compressed(cache, features=feats, masks=masks, identity=np.array(identity))
     return feats, masks
 
 
@@ -74,7 +90,10 @@ def main(argv: list[str] | None = None) -> None:
     arrays = load_arrays(args.data)
     folds = load_folds(args.folds, arrays)
     feats, pred_masks = features_cached(
-        arrays.x, args.data.with_name(f"{args.data.stem}.features_classical.npz"), args.n_jobs
+        arrays.x,
+        arrays.name,
+        args.data.with_name(f"{args.data.stem}.features_classical.npz"),
+        args.n_jobs,
     )
     y = arrays.y
     k = len(CLASS_NAMES)

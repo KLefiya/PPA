@@ -83,3 +83,19 @@ def test_run_sem_classical_end_to_end(tmp_path):
     z = np.load(out / "fold0" / "logits.npz")
     assert z["test_logits"].shape == (len(z["test_y"]), 4)
     assert set(z["novel_label"]) == {2, 5}
+
+
+def test_feature_cache_is_invalidated_when_images_change(tmp_path):
+    spec = importlib.util.spec_from_file_location("cls2", Path("scripts/run_sem_classical.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rng = np.random.default_rng(0)
+    x = rng.integers(0, 255, (3, 32, 32)).astype(np.uint8)
+    names = np.array(["a", "b", "c"])
+    cache = tmp_path / "cache.npz"
+    first, _ = mod.features_cached(x, names, cache, 1)
+    reordered, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1)
+    np.testing.assert_allclose(reordered, first[::-1])
+    again, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1)
+    np.testing.assert_array_equal(again, reordered)
