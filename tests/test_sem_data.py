@@ -111,3 +111,19 @@ def test_prepare_script(tmp_path):
     assert audit["auc_class6_vs_rest_raw"] > 0.95 > audit["auc_class6_vs_rest_cropped"]
     folds = np.load(out / "carinthia_folds.npz")
     assert str(folds["fingerprint"]) == report["fingerprint"]
+
+
+def test_border_audit_separates_artefact_from_content(tmp_path):
+    spec = importlib.util.spec_from_file_location("audit", Path("scripts/audit_border.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    data = write_fake_carinthia(tmp_path / "raw")
+    res = mod.audit(carinthia.read_index(data))
+    by_class = res["right_black_share_by_class"]
+    # class 6 has a 2 px strip in the outer 3 columns (2/3 black), the others 3 px (all black)
+    assert by_class["6"]["raw"] == pytest.approx(2 / 3, abs=0.02)
+    assert by_class["3"]["raw"] == pytest.approx(1.0, abs=0.02)
+    assert all(v["cropped"] < 0.05 for v in by_class.values())
+    assert res["separability_right_black_share_raw"] > 0.95
+    assert res["separability_right_black_share_cropped"] < 0.65
