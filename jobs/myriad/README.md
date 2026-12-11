@@ -112,6 +112,7 @@ Then:
 sbatch jobs/myriad/sem_fewshot.sh                                   # frozen probes
 N=$(grep -cv '^#' jobs/myriad/manifests/a1_sem.txt)                  # 50 runs
 sbatch --array=1-$N jobs/myriad/train_sem.sh jobs/myriad/manifests/a1_sem.txt
+sbatch --array=1-5 jobs/myriad/train_unet.sh jobs/myriad/manifests/a1_unet.txt   # segmentation
 ```
 
 ## Notes

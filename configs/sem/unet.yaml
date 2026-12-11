@@ -1,0 +1,26 @@
+# U-Net (ResNet-34 encoder) on Carinthia-S masks, A+ part 2.
+#   python scripts/train_unet.py --config configs/sem/unet.yaml split.fold=0
+seed: 0
+
+data:
+  path: data/processed/carinthia_256.npz
+  folds: data/processed/carinthia_folds.npz
+
+split:
+  fold: 0
+
+model:
+  pretrained: true        # ImageNet encoder
+
+train:
+  epochs: 60
+  batch_size: 16
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  amp: true
+  patience: 12            # early stopping on validation Dice
+  device: auto
+
+output:
+  root: runs/sem/unet
+  name: null              # default: unet_f<fold>_s<seed>

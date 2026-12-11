@@ -1,0 +1,6 @@
+# U-Net segmentation on Carinthia-S, one fold per GPU task.
+split.fold=0
+split.fold=1
+split.fold=2
+split.fold=3
+split.fold=4
