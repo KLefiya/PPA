@@ -58,27 +58,54 @@ def threshold_for_risk(
     target_risk: float,
     *,
     delta: float | None = None,
+    min_accepted: int | None = None,
+    n_tests: int = 50,
 ) -> float:
     """Lowest confidence threshold whose selective risk stays within ``target_risk``.
 
-    With ``delta=None`` the empirical risk on these (calibration) samples is used.
-    With ``delta`` set, the Clopper-Pearson upper bound at level ``1 - delta`` must
-    stay within the target instead, which is conservative but holds on new data
-    from the same distribution with probability about ``1 - delta`` (not
-    corrected for searching over thresholds). Returns ``inf`` (reject everything)
-    when no threshold qualifies.
+    ``delta=None``: the empirical selective risk on these (calibration) samples
+    must stay within the target. No guarantee on new data; this is the usual
+    plug-in rule.
+
+    ``delta`` set: fixed-sequence testing (Learn-then-Test, Angelopoulos et al.,
+    2021). About ``n_tests`` thresholds, evenly spaced in the number of samples
+    they accept, are tested from the strictest down, starting at ``min_accepted``
+    accepted samples. By default that is the size at which an error-free set has an
+    upper bound of a quarter of the target, so the first test has power. A
+    threshold passes when the one-sided Clopper-Pearson upper bound on its error
+    rate (level ``1 - delta``) is within the target, and the scan stops at the first
+    failure. The grid depends only on the confidences. Conditional on
+    the confidences, the probability of returning a threshold whose true selective
+    risk exceeds the target is at most ``delta``, for i.i.d. calibration and test
+    data. The search over thresholds is accounted for; distribution shift is not.
+
+    Returns ``inf`` (reject everything) when no threshold qualifies.
     """
     conf = np.asarray(conf, dtype=np.float64)
     cov, risk = risk_coverage(conf, correct)
     if len(cov) == 0:
         return float("inf")
-    accepted = np.rint(cov * len(conf)).astype(int)
-    bound = risk if delta is None else _risk_upper_bound(np.rint(risk * accepted), accepted, delta)
-    ok = np.flatnonzero(bound <= target_risk + 1e-12)
-    if len(ok) == 0:
-        return float("inf")
     thresholds = np.sort(np.unique(conf))[::-1]
-    return float(thresholds[ok.max()])
+    if delta is None:
+        ok = np.flatnonzero(risk <= target_risk + 1e-12)
+        return float(thresholds[ok[-1]]) if len(ok) else float("inf")
+
+    if min_accepted is None:
+        # zero errors in n samples gives the bound 1 - delta ** (1 / n)
+        min_accepted = int(np.ceil(np.log(delta) / np.log1p(-target_risk / 4)))
+    accepted = np.rint(cov * len(conf)).astype(int)
+    if accepted[-1] < min_accepted:
+        return float("inf")
+    bound = _risk_upper_bound(np.rint(risk * accepted), accepted, delta)
+    # first threshold accepting at least each grid count, strictest first
+    counts = np.linspace(min_accepted, accepted[-1], n_tests)
+    grid = np.unique(np.searchsorted(accepted, counts))
+    chosen = float("inf")
+    for i in grid:
+        if bound[i] > target_risk:
+            break
+        chosen = float(thresholds[i])
+    return chosen
 
 
 def evaluate_threshold(conf: np.ndarray, correct: np.ndarray, threshold: float) -> dict[str, Any]:

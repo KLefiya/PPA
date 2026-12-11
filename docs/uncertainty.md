@@ -20,10 +20,11 @@ validation slice (lots disjoint from training); evaluation is the test slice.
 
 ## Guarantees and what breaks them
 
-- `threshold_for_risk(..., delta=0.05)` uses a Clopper–Pearson upper bound, so
-  the chosen threshold keeps risk under the target on new data from the *same*
-  distribution with probability about 95%. It is not corrected for the search
-  over thresholds.
+- `threshold_for_risk(..., delta=0.05)` scans thresholds from the strictest down
+  and keeps going only while a Clopper–Pearson bound stays within the target
+  (fixed-sequence testing, as in Learn-then-Test). With i.i.d. data, the chosen
+  threshold has true risk above the target with probability at most 5%, search
+  included. Without `delta` the rule is the plain empirical one, with no guarantee.
 - Conformal sets cover the true class with probability ≥ 1 − α on average over
   calibration draws when calibration and test data are exchangeable. The
   class-conditional variant gives that per class. Lot shift and the S3 split

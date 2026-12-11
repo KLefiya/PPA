@@ -93,6 +93,28 @@ def test_threshold_with_bound_is_more_conservative_and_inf_when_impossible():
     assert res["n_accepted"] == 0 and np.isnan(res["risk"])
 
 
+def test_bounded_threshold_controls_risk_after_search():
+    # Confidence carries no information and every threshold has true risk 0.101,
+    # just above the 0.1 target: a valid procedure may pick a threshold in at
+    # most about delta of the draws (pointwise bounds picked one ~25% of the time).
+    rng = np.random.default_rng(7)
+    draws, picked = 400, 0
+    for _ in range(draws):
+        conf = rng.random(1000)
+        correct = rng.random(1000) >= 0.101
+        picked += threshold_for_risk(conf, correct, 0.1, delta=0.05) < float("inf")
+    assert picked / draws <= 0.05 + 0.03
+
+
+def test_bounded_threshold_finds_safe_region():
+    # the top half is almost always right, the bottom half is a coin flip
+    rng = np.random.default_rng(8)
+    conf = rng.random(4000)
+    correct = np.where(conf > 0.5, rng.random(4000) > 0.01, rng.random(4000) > 0.5)
+    t = threshold_for_risk(conf, correct, 0.05, delta=0.05)
+    assert 0.4 < t < 0.6
+
+
 def test_conformal_quantile_finite_sample_rank():
     scores = np.arange(1, 10, dtype=float)  # n = 9
     assert conformal_quantile(scores, 0.1) == 9.0  # ceil(10 * 0.9) = 9th smallest
