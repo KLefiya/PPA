@@ -13,6 +13,7 @@ from reliable_adc.inspection import deeppcb, perturb, register
 from reliable_adc.inspection.detect import DetectorConfig, detect, difference_masks
 from reliable_adc.inspection.evaluate import (
     average_precision,
+    expand_boxes,
     iou_matrix,
     match_hit,
     match_iou,
@@ -82,7 +83,7 @@ def test_parse_annotation_orders_corners_and_rejects_bad_type():
         deeppcb.parse_annotation("1,2,3,4")
 
 
-def write_fake_deeppcb(root: Path, n: int = 3) -> None:
+def write_fake_deeppcb(root: Path, n: int = 3, list_name: str = "test.txt") -> None:
     lines = []
     for i in range(n):
         sid = f"{20085000 + i}"
@@ -101,7 +102,7 @@ def write_fake_deeppcb(root: Path, n: int = 3) -> None:
             )
         )
         lines.append(f"group20085/20085/{sid}.jpg group20085/20085_not/{sid}.txt")
-    (root / "test.txt").write_text("\n".join(lines) + "\n")
+    (root / list_name).write_text("\n".join(lines) + "\n")
 
 
 def test_read_list_and_load_pair(tmp_path):
@@ -286,3 +287,68 @@ def test_perturbations_do_not_depend_on_which_levels_are_run(tmp_path):
     assert all_levels[2]["reg_error_px"] == only_strong[0]["reg_error_px"]
     with pytest.raises(ValueError):
         mod.process_pair(pair, ["extreme"], ["ecc"], cfg, seed=0)
+
+
+def test_phase_correlation_is_not_fooled_by_a_periodic_layout():
+    """Parallel traces 12 px apart: an unconstrained peak search can jump one pitch."""
+    img = np.zeros((SIZE, SIZE), np.uint8)
+    for y in range(6, SIZE, 12):
+        cv2.line(img, (0, y), (SIZE - 1, y), 255, 4)
+    cv2.circle(img, (100, 130), 9, 255, -1)  # one non-periodic feature
+    moved, true_warp = perturb.apply(
+        img, perturb.Misalignment(dx=2.5, dy=7.2), np.random.default_rng(0)
+    )
+    for method in ("phase", "ecc"):
+        err = register.warp_error(register.estimate(img, moved, method), true_warp, img.shape)
+        assert err < 1.0, method
+
+
+def test_ecc_rejects_a_diverged_result():
+    template = make_template()
+    noise = np.random.default_rng(0).integers(0, 255, template.shape).astype(np.uint8)
+    start = register.identity()
+    warp = register.estimate_rigid_ecc(template, noise, init=start, max_shift=2.0)
+    assert register.warp_error(warp, start, template.shape) <= 2.0
+
+
+def test_expand_boxes_keeps_centres_and_grows_small_boxes():
+    boxes = np.array([[10, 10, 14, 12], [50, 50, 100, 90]], float)
+    out = expand_boxes(boxes, (20, 20), (200, 200))
+    np.testing.assert_allclose(out[0], [2, 1, 22, 21])
+    np.testing.assert_allclose(out[1], boxes[1])
+    np.testing.assert_allclose(
+        expand_boxes(np.array([[0, 0, 2, 2]], float), (20, 20), (50, 50))[0], [0, 0, 11, 11]
+    )
+    assert expand_boxes(boxes, None, (200, 200)) is boxes
+
+
+def test_tuning_uses_training_pairs_and_records_the_grid(tmp_path):
+    import importlib.util
+
+    root = tmp_path / "PCBData"
+    write_fake_deeppcb(root, n=2)
+    write_fake_deeppcb(root, n=3, list_name="trainval.txt")
+    spec = importlib.util.spec_from_file_location("rc2", Path("scripts/run_refcompare.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = tmp_path / "out"
+    mod.main(
+        [
+            "--root",
+            str(root),
+            "--out",
+            str(out),
+            "--levels",
+            "mild",
+            "--methods",
+            "ecc",
+            "--tune",
+            "3",
+        ]
+    )
+    payload = json.loads((out / "results.json").read_text())
+    assert len(payload["tuning"]) == 12
+    best = max(payload["tuning"], key=lambda t: t["f1_hit"])
+    assert payload["detector"] == best["config"]
+    assert payload["min_box_wh"] == [13.0, 13.0]  # median of the 14 px and 12 px fake boxes
