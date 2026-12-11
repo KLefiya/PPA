@@ -70,8 +70,11 @@ int main(int argc, char** argv) {
     const Args args = parse(argc, argv);
     std::vector<std::string> paths;
     std::ifstream list(args.images);
+    if (!list) throw std::runtime_error("cannot read image list " + args.images);
     for (std::string line; std::getline(list, line);)
       if (!line.empty()) paths.push_back(line);
+    if (list.bad()) throw std::runtime_error("error while reading " + args.images);
+    if (paths.empty()) throw std::runtime_error("no image paths in " + args.images);
 
     std::unique_ptr<sem::Classifier> clf;
     if (!args.model.empty()) clf = std::make_unique<sem::Classifier>(args.model, args.threads);
@@ -117,6 +120,7 @@ int main(int argc, char** argv) {
         out << "," << (std::max_element(p[0].begin(), p[0].end()) - p[0].begin());
       }
       out << "\n";
+      if (!out) throw std::runtime_error("failed while writing " + args.out);
     }
     out.flush();
     if (!out) throw std::runtime_error("failed while writing " + args.out);

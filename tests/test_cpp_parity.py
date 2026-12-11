@@ -84,3 +84,19 @@ def test_cpp_fails_when_the_output_cannot_be_written(tmp_path):
         text=True,
     )
     assert proc.returncode != 0 and "cannot open" in proc.stderr
+
+
+@pytest.mark.parametrize("content", [None, ""])
+def test_cpp_rejects_a_missing_or_empty_image_list(tmp_path, content):
+    import subprocess
+
+    images = tmp_path / "list.txt"
+    if content is not None:
+        images.write_text(content)
+    out = tmp_path / "o.csv"
+    out.write_text("previous results\n")
+    proc = subprocess.run(
+        [str(BINARY), "--images", str(images), "--out", str(out)], capture_output=True, text=True
+    )
+    assert proc.returncode != 0
+    assert out.read_text() == "previous results\n", "existing results must not be truncated"
