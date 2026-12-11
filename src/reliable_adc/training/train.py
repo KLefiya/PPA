@@ -140,7 +140,9 @@ def train(cfg: dict[str, Any]) -> Path:
 
     start_epoch, best_f1, bad_epochs, history = 0, -1.0, 0, []
     if (out / "last.pt").exists():
-        state = torch.load(out / "last.pt", map_location=device, weights_only=False)
+        # Load on the CPU: the generator state must stay a CPU ByteTensor, and
+        # load_state_dict moves model and optimiser tensors to the model's device.
+        state = torch.load(out / "last.pt", map_location="cpu", weights_only=False)
         model.load_state_dict(state["model"])
         optimiser.load_state_dict(state["optimiser"])
         scheduler.load_state_dict(state["scheduler"])

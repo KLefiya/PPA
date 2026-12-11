@@ -86,7 +86,7 @@ def _script(name: str):
     return module
 
 
-def test_train_end_to_end_with_resume(tmp_path: Path):
+def test_train_end_to_end_with_resume(tmp_path: Path, monkeypatch):
     raw = tmp_path / "LSWMD.pkl"
     make_fake_lswmd(n_lots=30, wafers_per_lot=8).to_pickle(raw)
     _script("prepare_wm811k").main(
@@ -126,7 +126,18 @@ def test_train_end_to_end_with_resume(tmp_path: Path):
     # a finished run is skipped; an unfinished one resumes from last.pt
     assert train(cfg) == out
     (out / "done.json").unlink()
+    # Checkpoints must be read onto the CPU: a GPU-mapped generator state makes
+    # torch.Generator.set_state fail, which CPU-only CI cannot otherwise see.
+    load_devices = []
+    real_load = torch.load
+
+    def spy_load(*args, **kwargs):
+        load_devices.append(kwargs.get("map_location"))
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", spy_load)
     train(load_config(ROOT / "configs" / "cnn" / "base.yaml", [*overrides, "train.epochs=2"]))
+    assert load_devices[0] == "cpu"
     history = (out / "history.jsonl").read_text().splitlines()
     assert [json.loads(h)["epoch"] for h in history] == [0, 1]
 
