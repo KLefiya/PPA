@@ -1,0 +1,220 @@
+"""Post-hoc uncertainty evaluation of every finished CNN run (M2).
+
+For each run with ``logits.npz``: fit a temperature on validation logits, then on
+the test slice report calibration before and after, the risk-coverage trade-off at
+fixed target error rates (thresholds chosen on validation), conformal coverage
+(LAC/APS, marginal/per class) and three-way routing. CPU only.
+
+Usage:
+    python scripts/evaluate_uncertainty.py runs/cnn --out runs/uncertainty
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+
+from reliable_adc.metrics import brier, ece, macro_f1, nll
+from reliable_adc.reporting import aggregate, markdown_table
+from reliable_adc.uncertainty.calibration import fit_temperature, softmax
+from reliable_adc.uncertainty.conformal import calibrate, predict_sets, set_metrics
+from reliable_adc.uncertainty.routing import route, routing_metrics
+from reliable_adc.uncertainty.selective import (
+    aurc,
+    evaluate_threshold,
+    risk_coverage,
+    threshold_for_risk,
+)
+
+log = logging.getLogger("evaluate_uncertainty")
+
+CALIBRATION_COLUMNS = (
+    "temperature",
+    "ece_raw",
+    "ece_ts",
+    "nll_raw",
+    "nll_ts",
+    "aurc",
+    "cov_at_1pct",
+    "risk_at_1pct",
+    "cov_at_5pct",
+    "risk_at_5pct",
+)
+CONFORMAL_COLUMNS = (
+    "lac_marg_a10_cov",
+    "lac_marg_a10_size",
+    "lac_cls_a10_cov",
+    "lac_cls_a10_min_class_cov",
+    "aps_marg_a10_cov",
+    "aps_marg_a10_size",
+    "auto_share",
+    "auto_purity",
+    "assist_share",
+    "manual_share",
+)
+
+
+def _pct(x: float) -> str:
+    return f"{x * 100:g}pct".replace(".", "p")
+
+
+def _curve(conf: np.ndarray, correct: np.ndarray, points: int = 101) -> dict[str, list[float]]:
+    """Risk-coverage step curve sampled on a fixed coverage grid (for plots)."""
+    cov, risk = risk_coverage(conf, correct)
+    grid = np.linspace(0.01, 1.0, points - 1)
+    idx = np.clip(np.searchsorted(cov, grid), 0, len(cov) - 1)
+    return {"coverage": grid.round(4).tolist(), "risk": risk[idx].round(6).tolist()}
+
+
+def evaluate_run(
+    logits_path: Path,
+    *,
+    targets: tuple[float, ...],
+    alphas: tuple[float, ...],
+    route_alpha: float,
+    max_assist: int,
+) -> dict[str, Any]:
+    """All M2 metrics for one run; ``flat`` holds the scalars used in summaries."""
+    z = np.load(logits_path)
+    val_logits, val_y = z["val_logits"], z["val_y"]
+    test_logits, test_y = z["test_logits"], z["test_y"]
+    k = test_logits.shape[1]
+
+    t = fit_temperature(val_logits, val_y)
+    p_raw, p_ts = softmax(test_logits), softmax(test_logits, t)
+    pv_ts = softmax(val_logits, t)
+    pred = p_ts.argmax(1)
+    correct = pred == test_y
+    conf = p_ts.max(1)
+    val_conf, val_correct = pv_ts.max(1), pv_ts.argmax(1) == val_y
+
+    flat: dict[str, float] = {
+        "temperature": t,
+        "accuracy": float(correct.mean()),
+        "macro_f1": macro_f1(test_y, pred, k),
+        "ece_raw": ece(test_y, p_raw),
+        "ece_ts": ece(test_y, p_ts),
+        "nll_raw": nll(test_y, p_raw),
+        "nll_ts": nll(test_y, p_ts),
+        "brier_ts": brier(test_y, p_ts),
+        "aurc": aurc(conf, correct),
+        "val_aurc": aurc(val_conf, val_correct),
+    }
+
+    selective = []
+    for target in targets:
+        for delta in (None, 0.05):
+            thr = threshold_for_risk(val_conf, val_correct, target, delta=delta)
+            row = {
+                "target_risk": target,
+                "delta": delta,
+                "val": evaluate_threshold(val_conf, val_correct, thr),
+                "test": evaluate_threshold(conf, correct, thr),
+            }
+            selective.append(row)
+            if delta is None:
+                flat[f"cov_at_{_pct(target)}"] = row["test"]["coverage"]
+                flat[f"risk_at_{_pct(target)}"] = row["test"]["risk"]
+                flat[f"val_cov_at_{_pct(target)}"] = row["val"]["coverage"]
+
+    conformal = []
+    routing: dict[str, Any] = {}
+    for alpha in alphas:
+        for score in ("lac", "aps"):
+            for cls in (False, True):
+                q = calibrate(pv_ts, val_y, alpha, score=score, class_conditional=cls)
+                sets = predict_sets(p_ts, q, score=score)
+                m = set_metrics(sets, test_y)
+                conformal.append(
+                    {"alpha": alpha, "score": score, "class_conditional": cls, "test": m}
+                )
+                tag = f"{score}_{'cls' if cls else 'marg'}_a{round(alpha * 100):02d}"
+                flat[f"{tag}_cov"] = m["coverage"]
+                flat[f"{tag}_size"] = m["mean_size"]
+                flat[f"{tag}_min_class_cov"] = m["min_class_coverage"]
+                if score == "lac" and not cls and alpha == route_alpha:
+                    routing = routing_metrics(sets, test_y, route(sets, max_assist))
+    flat.update({key: v for key, v in routing.items() if key != "n"})
+
+    return {
+        "flat": flat,
+        "selective": selective,
+        "conformal": conformal,
+        "routing": {"alpha": route_alpha, "score": "lac", "max_assist": max_assist, **routing},
+        "risk_coverage_test": _curve(conf, correct),
+        "risk_coverage_val": _curve(val_conf, val_correct),
+    }
+
+
+def _summary(records: dict[str, list[dict[str, Any]]]) -> str:
+    parts = ["# M2 post-hoc uncertainty\n"]
+    for key, recs in sorted(records.items()):
+        parts.append(f"## {key}\n")
+        for title, cols in (
+            ("Calibration and selective", CALIBRATION_COLUMNS),
+            ("Conformal and routing", CONFORMAL_COLUMNS),
+        ):
+            present = [c for c in cols if all(c in r["metrics"] for r in recs)]
+            parts.append(f"### {title}\n\n{markdown_table(aggregate(recs, present), present)}\n")
+    return "\n".join(parts)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("root", type=Path, help="directory of CNN runs (runs/cnn)")
+    parser.add_argument("--out", type=Path, default=Path("runs/uncertainty"))
+    parser.add_argument("--targets", type=float, nargs="+", default=[0.005, 0.01, 0.02, 0.05])
+    parser.add_argument("--alphas", type=float, nargs="+", default=[0.01, 0.05, 0.1])
+    parser.add_argument("--route-alpha", type=float, default=0.05)
+    parser.add_argument("--max-assist", type=int, default=3)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.route_alpha not in args.alphas:
+        parser.error("--route-alpha must be one of --alphas")
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for logits_path in sorted(args.root.glob("*/logits.npz")):
+        run = logits_path.parent
+        if not (run / "done.json").exists():
+            log.info("skipping unfinished %s", run.name)
+            continue
+        cfg = yaml.safe_load((run / "config.yaml").read_text())
+        result = evaluate_run(
+            logits_path,
+            targets=tuple(args.targets),
+            alphas=tuple(args.alphas),
+            route_alpha=args.route_alpha,
+            max_assist=args.max_assist,
+        )
+        result["run"] = run.name
+        result["scheme"] = cfg["split"]["scheme"]
+        (args.out / f"{run.name}.json").write_text(json.dumps(result, indent=1))
+        key = f"{cfg['model']['arch']} / {cfg['loss']['name']} / {Path(cfg['data']['path']).stem}"
+        groups[key].append({"scheme": cfg["split"]["scheme"], "metrics": result["flat"]})
+        f = result["flat"]
+        log.info(
+            "%s: T=%.2f ECE %.4f->%.4f, coverage@1%% %.3f (risk %.4f), LAC a=0.1 coverage %.3f",
+            run.name,
+            f["temperature"],
+            f["ece_raw"],
+            f["ece_ts"],
+            f.get("cov_at_1pct", float("nan")),
+            f.get("risk_at_1pct", float("nan")),
+            f.get("lac_marg_a10_cov", float("nan")),
+        )
+    if not groups:
+        raise SystemExit(f"no finished runs with logits under {args.root}")
+    (args.out / "summary.md").write_text(_summary(groups))
+    log.info("wrote %s", args.out / "summary.md")
+
+
+if __name__ == "__main__":
+    main()

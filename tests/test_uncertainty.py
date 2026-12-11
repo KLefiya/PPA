@@ -188,3 +188,30 @@ def test_set_metrics_counts():
     assert m["size_counts"] == [1, 1, 1]
     assert m["empty_rate"] == pytest.approx(1 / 3)
     assert m["per_class_coverage"] == {0: 1.0, 1: 0.5}
+
+
+def test_routing_by_set_size():
+    from reliable_adc.uncertainty.routing import ASSIST, AUTO, MANUAL, route, routing_metrics
+
+    sets = np.array(
+        [
+            [1, 0, 0, 0],  # auto, correct
+            [0, 1, 0, 0],  # auto, wrong
+            [1, 1, 0, 0],  # assist, hit
+            [0, 1, 1, 1],  # assist (size 3), miss
+            [1, 1, 1, 1],  # manual (too large)
+            [0, 0, 0, 0],  # manual (empty)
+        ],
+        dtype=bool,
+    )
+    y = np.array([0, 0, 1, 0, 2, 3])
+    r = route(sets, max_assist=3)
+    np.testing.assert_array_equal(r, [AUTO, AUTO, ASSIST, ASSIST, MANUAL, MANUAL])
+    m = routing_metrics(sets, y, r)
+    assert m["auto_share"] == pytest.approx(2 / 6)
+    assert m["assist_share"] == pytest.approx(2 / 6)
+    assert m["manual_share"] == pytest.approx(2 / 6)
+    assert m["auto_purity"] == pytest.approx(0.5)
+    assert m["assist_hit_rate"] == pytest.approx(0.5)
+    with pytest.raises(ValueError):
+        route(sets, max_assist=1)
