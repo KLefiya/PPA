@@ -25,10 +25,22 @@ images should go back for re-imaging, not be classified.
 
 | problem | evidence | handling |
 |---|---|---|
-| Border shortcut | the dataset description says classes 1-5 have a 3 px black strip on the right, class 6 a 2 px strip | 4 px cropped from every side before anything else; `prepare_carinthia.py` reports the cross-validated AUC of "class 6 vs rest" from edge-strip statistics alone, before and after the crop |
+| Border shortcut | the dataset description says classes 1-5 have a 3 px black strip on the right, class 6 a 2 px strip | 4 px cropped from every side before anything else; `prepare_carinthia.py` reports the cross-validated AUC of "class 6 vs rest" from edge-strip statistics alone, before and after the crop, and `scripts/audit_border.py` adds a content-only control (see below) |
 | Dirty masks | 395 masks have intermediate grey values; 2 are RGB and 2 RGBA | read as grayscale, thresholded at 127 |
 | No split, no wafer or lot ids | neither dataset defines one | stratified grouped 5-fold, groups = near-duplicate clusters (dHash, Hamming ≤ 8 of 256 bits, transitive) so re-imaged sites never straddle train and test |
 | Classes 2 and 5 have 8 and 4 images | class counts | not trained on; kept as "rare/novel defects" in every test fold (decision A+-2) |
+
+### Border audit with a control
+
+On the real data the edge-strip classifier separated class 6 at AUC 0.996 before the
+crop and still 0.985 after it. Edge statistics also carry image content (class 6
+images show bare substrate, which is brighter or darker everywhere), so that number
+alone cannot say whether the artefact survived. `scripts/audit_border.py` therefore
+reports the same classifier on interior strips of the same width (a content-only
+control), the share of near-black pixels in the outer 3 right-hand columns per class
+raw and cropped, and how well that share alone separates class 6. The crop removes
+the artefact if the black share drops to about zero for every class and the cropped
+edge AUC is no higher than the interior control.
 
 ## Splits
 
