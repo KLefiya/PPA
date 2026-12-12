@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/photo.hpp>
@@ -14,12 +15,48 @@ cv::Mat disk(int radius) {
   return cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * radius + 1, 2 * radius + 1));
 }
 
+cv::Mat denoise(const cv::Mat& gray, const ClassicalConfig& cfg) {
+  cv::Mat den;
+  switch (cfg.denoiser) {
+    case Denoiser::Nlm:
+      cv::fastNlMeansDenoising(gray, den, cfg.nlmH, cfg.nlmTemplate, cfg.nlmSearch);
+      break;
+    case Denoiser::Bilateral:
+      cv::bilateralFilter(gray, den, 7, 30.0, 5.0);
+      break;
+    case Denoiser::Median:
+      cv::medianBlur(gray, den, 5);
+      break;
+  }
+  return den;
+}
+
 }  // namespace
+
+ClassicalConfig preset(const std::string& name) {
+  ClassicalConfig c;
+  if (name == "nlm") return c;
+  if (name == "nlm_s11") {
+    c.nlmSearch = 11;
+  } else if (name == "nlm_t5s11") {
+    c.nlmTemplate = 5;
+    c.nlmSearch = 11;
+  } else if (name == "nlm_t3s7") {
+    c.nlmTemplate = 3;
+    c.nlmSearch = 7;
+  } else if (name == "bilateral") {
+    c.denoiser = Denoiser::Bilateral;
+  } else if (name == "median") {
+    c.denoiser = Denoiser::Median;
+  } else {
+    throw std::invalid_argument("unknown classical preset " + name);
+  }
+  return c;
+}
 
 cv::Mat segment(const cv::Mat& gray, const ClassicalConfig& cfg) {
   CV_Assert(gray.type() == CV_8UC1);
-  cv::Mat den;
-  cv::fastNlMeansDenoising(gray, den, cfg.nlmH, 7, 21);
+  const cv::Mat den = denoise(gray, cfg);
   cv::Mat denF, background;
   den.convertTo(denF, CV_32F);
   cv::GaussianBlur(denF, background, cv::Size(0, 0), cfg.backgroundSigma);

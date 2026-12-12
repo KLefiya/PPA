@@ -23,25 +23,57 @@ import numpy as np
 from skimage.feature import graycomatrix, graycoprops, local_binary_pattern
 from skimage.measure import regionprops
 
+DENOISERS = ("nlm", "bilateral", "median")
+
 
 @dataclass(frozen=True)
 class ClassicalConfig:
+    denoiser: str = "nlm"
     nlm_h: float = 10.0
+    nlm_template: int = 7
+    nlm_search: int = 21
     background_sigma: float = 25.0
     open_radius: int = 2
     close_radius: int = 3
     min_area: int = 30
 
 
+# Denoising is about 95% of the pipeline's time (NLM with a 21 px search window).
+# Cheaper settings, compared on Dice and latency by scripts/classical_speed_sweep.py;
+# the C++ twin (cpp/include/sem/classical.hpp) carries the same table.
+PRESETS: dict[str, ClassicalConfig] = {
+    "nlm": ClassicalConfig(),
+    "nlm_s11": ClassicalConfig(nlm_search=11),
+    "nlm_t5s11": ClassicalConfig(nlm_template=5, nlm_search=11),
+    "nlm_t3s7": ClassicalConfig(nlm_template=3, nlm_search=7),
+    "bilateral": ClassicalConfig(denoiser="bilateral"),
+    "median": ClassicalConfig(denoiser="median"),
+}
+
+
 def _disk(radius: int) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
 
 
+def denoise(image: np.ndarray, cfg: ClassicalConfig) -> np.ndarray:
+    if cfg.denoiser == "nlm":
+        return cv2.fastNlMeansDenoising(
+            image,
+            None,
+            h=cfg.nlm_h,
+            templateWindowSize=cfg.nlm_template,
+            searchWindowSize=cfg.nlm_search,
+        )
+    if cfg.denoiser == "bilateral":
+        return cv2.bilateralFilter(image, 7, 30.0, 5.0)
+    if cfg.denoiser == "median":
+        return cv2.medianBlur(image, 5)
+    raise ValueError(f"unknown denoiser {cfg.denoiser!r}; expected one of {DENOISERS}")
+
+
 def flatten(image: np.ndarray, cfg: ClassicalConfig) -> np.ndarray:
     """Denoised image minus its smooth background, as float32 (signed residual)."""
-    den = cv2.fastNlMeansDenoising(
-        image, None, h=cfg.nlm_h, templateWindowSize=7, searchWindowSize=21
-    )
+    den = denoise(image, cfg)
     den_f = den.astype(np.float32)
     background = cv2.GaussianBlur(den_f, (0, 0), cfg.background_sigma)
     return den_f - background

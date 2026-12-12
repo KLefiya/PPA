@@ -1,13 +1,16 @@
 // sem_infer: classical segmentation + ONNX classification of SEM review images.
 //
 //   sem_infer --images list.txt --out results.csv [--model model.onnx] [--threads 1]
-//             [--repeat 20] [--mask-dir masks/]
+//             [--repeat 20] [--mask-dir masks/] [--preset nlm] [--batch 1]
 //
 // list.txt holds one image path per line (raw 480x480 Carinthia files). For each image
 // the CSV row has the classical region (found, area, box, centroid, contrast) and, with
 // --model, the class probabilities and the arg-max. Latency is measured per image over
 // --repeat runs after one warm-up and printed as median and p95 in milliseconds.
 // --mask-dir writes each classical mask as <index>.png (0/255) for parity checks.
+// --preset picks the denoising settings (sem::preset; same names as Python).
+// --batch N > 1 also times the classifier on batches of N images and prints the
+// throughput, as a line-side tool would run it.
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -26,9 +29,10 @@
 namespace {
 
 struct Args {
-  std::string images, out, model, maskDir;
+  std::string images, out, model, maskDir, preset = "nlm";
   int threads = 1;
   int repeat = 1;
+  int batch = 1;
 };
 
 Args parse(int argc, char** argv) {
@@ -41,6 +45,8 @@ Args parse(int argc, char** argv) {
     else if (k == "--threads") a.threads = std::stoi(v);
     else if (k == "--repeat") a.repeat = std::max(1, std::stoi(v));
     else if (k == "--mask-dir") a.maskDir = v;
+    else if (k == "--preset") a.preset = v;
+    else if (k == "--batch") a.batch = std::max(1, std::stoi(v));
     else throw std::runtime_error("unknown option " + k);
   }
   if (a.images.empty() || a.out.empty()) throw std::runtime_error("--images and --out are required");
@@ -76,6 +82,7 @@ int main(int argc, char** argv) {
     if (list.bad()) throw std::runtime_error("error while reading " + args.images);
     if (paths.empty()) throw std::runtime_error("no image paths in " + args.images);
 
+    const sem::ClassicalConfig cfg = sem::preset(args.preset);
     std::unique_ptr<sem::Classifier> clf;
     if (!args.model.empty()) clf = std::make_unique<sem::Classifier>(args.model, args.threads);
 
@@ -88,14 +95,16 @@ int main(int argc, char** argv) {
     out << "\n" << std::setprecision(8);
 
     std::vector<double> segMs, clfMs;
+    std::vector<cv::Mat> prepared;
     using clock = std::chrono::steady_clock;
     for (size_t idx = 0; idx < paths.size(); ++idx) {
       const std::string& path = paths[idx];
       const cv::Mat img = sem::prepare(sem::readGray(path));
+      if (clf && args.batch > 1) prepared.push_back(img);
       cv::Mat mask;
       for (int r = 0; r <= args.repeat; ++r) {  // r == 0 is the warm-up
         const auto t0 = clock::now();
-        mask = sem::segment(img);
+        mask = sem::segment(img, cfg);
         const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
         if (r > 0) segMs.push_back(ms);
       }
@@ -129,6 +138,21 @@ int main(int argc, char** argv) {
       std::cout << "classical ms median " << percentile(segMs, 0.5) << " p95 " << percentile(segMs, 0.95) << "\n";
     if (!clfMs.empty())
       std::cout << "onnx ms median " << percentile(clfMs, 0.5) << " p95 " << percentile(clfMs, 0.95) << "\n";
+    if (clf && args.batch > 1) {
+      // fill one batch by cycling through the images, then time whole batches
+      std::vector<cv::Mat> batch;
+      for (int i = 0; i < args.batch; ++i) batch.push_back(prepared[static_cast<size_t>(i) % prepared.size()]);
+      std::vector<double> batchMs;
+      for (int r = 0; r <= args.repeat; ++r) {
+        const auto t0 = clock::now();
+        clf->predict(batch);
+        const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+        if (r > 0) batchMs.push_back(ms);
+      }
+      const double med = percentile(batchMs, 0.5);
+      std::cout << "onnx batch " << args.batch << " ms median " << med << " per image " << med / args.batch
+                << " images/s " << 1000.0 * args.batch / med << "\n";
+    }
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";

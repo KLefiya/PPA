@@ -66,6 +66,43 @@ def test_cpp_matches_python(tmp_path):
     assert np.abs(sess.run(None, {"image": prepared})[0] - ref).max() < 1e-4
 
 
+def _images(tmp_path: Path, n: int = 6) -> Path:
+    rng = np.random.default_rng(1)
+    paths = []
+    for i in range(n):
+        image, _ = fake_sem([1, 3, 4, 6][i % 4], rng, size=480)
+        cv2.imwrite(str(tmp_path / f"{i}.jpg"), image)
+        paths.append(str(tmp_path / f"{i}.jpg"))
+    (tmp_path / "list.txt").write_text("\n".join(paths) + "\n")
+    return tmp_path / "list.txt"
+
+
+@pytest.mark.parametrize("preset", ["nlm_s11", "nlm_t3s7", "bilateral", "median"])
+def test_cpp_presets_match_python(tmp_path, preset):
+    spec = importlib.util.spec_from_file_location("parity2", ROOT / "scripts/check_cpp_parity.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.compare(Path(BINARY), _images(tmp_path), None, None, repeat=1, preset=preset)  # type: ignore[arg-type]
+    assert res["preset"] == preset and res["mask_iou_mean"] > 0.99
+
+
+def test_cpp_reports_batch_throughput_and_rejects_unknown_presets(tmp_path):
+    import subprocess
+
+    images = _images(tmp_path, 3)
+    torch.manual_seed(0)
+    deploy = DeployModel(build_sem_model({"arch": "resnet18", "pretrained": False}, 4, 64), 64, 1.0)
+    model = export_onnx(deploy, tmp_path / "model.onnx")
+    base = [str(BINARY), "--images", str(images), "--out", str(tmp_path / "o.csv")]
+    proc = subprocess.run(
+        [*base, "--model", str(model), "--batch", "4"], capture_output=True, text=True
+    )
+    assert proc.returncode == 0 and "onnx batch 4" in proc.stdout and "images/s" in proc.stdout
+    proc = subprocess.run([*base, "--preset", "gaussian"], capture_output=True, text=True)
+    assert proc.returncode != 0 and "unknown classical preset" in proc.stderr
+
+
 def test_cpp_fails_when_the_output_cannot_be_written(tmp_path):
     import subprocess
 

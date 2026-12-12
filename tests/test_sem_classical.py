@@ -94,8 +94,43 @@ def test_feature_cache_is_invalidated_when_images_change(tmp_path):
     x = rng.integers(0, 255, (3, 32, 32)).astype(np.uint8)
     names = np.array(["a", "b", "c"])
     cache = tmp_path / "cache.npz"
-    first, _ = mod.features_cached(x, names, cache, 1)
-    reordered, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1)
+    cfg = mod.PRESETS["nlm"]
+    first, _ = mod.features_cached(x, names, cache, 1, cfg)
+    reordered, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1, cfg)
     np.testing.assert_allclose(reordered, first[::-1])
-    again, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1)
+    again, _ = mod.features_cached(x[::-1].copy(), names[::-1].copy(), cache, 1, cfg)
     np.testing.assert_array_equal(again, reordered)
+    # other pipeline settings must not reuse the cache
+    fast = mod.PRESETS["median"]
+    assert mod.images_identity(x, names, fast) != mod.images_identity(x, names, cfg)
+
+
+def test_presets_are_valid_and_differ():
+    from reliable_adc.sem.classical import PRESETS, ClassicalConfig, segment
+
+    assert PRESETS["nlm"] == ClassicalConfig()
+    assert len(set(PRESETS.values())) == len(PRESETS)
+    image = np.random.default_rng(0).integers(0, 255, (64, 64)).astype(np.uint8)
+    for cfg in PRESETS.values():
+        assert segment(image, cfg).shape == image.shape
+    with pytest.raises(ValueError):
+        segment(image, ClassicalConfig(denoiser="gaussian"))
+
+
+def test_speed_sweep_reports_every_preset(tmp_path):
+    from reliable_adc.sem.classical import PRESETS
+    from sem_fakes import fake_sem
+
+    spec = importlib.util.spec_from_file_location("speed", Path("scripts/classical_speed_sweep.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rng = np.random.default_rng(0)
+    pairs = [fake_sem(label, rng, size=96) for label in (1, 3, 4, 6, 3)]
+    x = np.stack([p[0] for p in pairs])
+    masks = np.stack([p[1] for p in pairs]).astype(np.uint8)
+    res = mod.sweep(x, masks, n_time=3, n_jobs=1)
+    assert set(res) == set(PRESETS)
+    assert res["nlm"]["iou_vs_nlm"] == 1.0 and res["nlm"]["speedup_vs_nlm"] == 1.0
+    for r in res.values():
+        assert r["ms_per_image"] > 0 and 0 <= r["dice_defect_images"] <= 1
