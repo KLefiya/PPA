@@ -4,6 +4,11 @@ Usage:
     python scripts/prepare_carinthia.py --data data/raw/carinthia_s/data \
         --out data/processed --size 256
 
+Ablations (to measure what the safeguards are worth; never for the main results):
+``--crop 0`` keeps the border strip that leaks class 6, and ``--split random``
+ignores the near-duplicate groups when building folds. Write those to another
+``--out`` folder.
+
 Writes ``carinthia_<size>.npz`` (cropped, resized images; masks if Carinthia-S;
 labels; file names; near-duplicate groups), ``carinthia_folds.npz`` and
 ``carinthia_report.json`` (class counts, mask statistics, near-duplicate groups and
@@ -28,25 +33,28 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from reliable_adc.sem import carinthia
-from reliable_adc.sem.near_duplicates import group_near_duplicates
+from reliable_adc.sem.near_duplicates import dhash, groups_from_bits
 from reliable_adc.sem.splits import NOVEL_LABELS, check_disjoint, fingerprint, make_folds
 
 log = logging.getLogger("prepare_carinthia")
 
 
 def _load(
-    rec: carinthia.Record, size: int
+    rec: carinthia.Record, size: int, crop: int = carinthia.CROP
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
     raw = carinthia.load_image(rec.image_path, crop=0)
-    image = carinthia.crop_border(raw)
+    image = carinthia.crop_border(raw, crop)
+    # near-duplicates are always found on the standard crop, so an ablation that
+    # changes the crop keeps the same groups and the same folds
+    for_hash = carinthia.crop_border(raw)
     resized = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
     feats_raw = carinthia.border_features(raw)
     feats_cropped = carinthia.border_features(image)
     mask = None
     if rec.mask_path is not None:
-        m = carinthia.load_mask(rec.mask_path)
+        m = carinthia.load_mask(rec.mask_path, crop)
         mask = cv2.resize(m, (size, size), interpolation=cv2.INTER_NEAREST)
-    return resized, np.stack([feats_raw, feats_cropped]), image, mask
+    return resized, np.stack([feats_raw, feats_cropped]), for_hash, mask
 
 
 def border_audit(features: np.ndarray, labels: np.ndarray, seed: int = 0) -> dict[str, float]:
@@ -71,20 +79,26 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--n-folds", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--n-jobs", type=int, default=1)
+    ap.add_argument("--crop", type=int, default=carinthia.CROP, help="0 = ablation only")
+    ap.add_argument(
+        "--split",
+        choices=("grouped", "random"),
+        default="grouped",
+        help="random = ignore near-duplicate groups (ablation only)",
+    )
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     records = carinthia.read_index(args.data)
     log.info("%d records from %s", len(records), args.data)
-    loaded = Parallel(n_jobs=args.n_jobs)(delayed(_load)(r, args.size) for r in records)
+    loaded = Parallel(n_jobs=args.n_jobs)(delayed(_load)(r, args.size, args.crop) for r in records)
     x = np.stack([t[0] for t in loaded])
     border = np.stack([t[1] for t in loaded])
     labels = np.array([r.label for r in records])
     names = [r.name for r in records]
     has_masks = all(t[3] is not None for t in loaded)
-    groups = group_near_duplicates(
-        [t[2] for t in loaded], radius=args.dup_radius, hash_size=args.hash_size
-    )
+    bits = np.stack([dhash(t[2], args.hash_size) for t in loaded])
+    groups = groups_from_bits(bits, args.dup_radius)
     if np.bincount(groups).max() > max(5, 0.01 * len(groups)):
         log.warning(
             "largest near-duplicate group holds %d images: the hash is probably merging "
@@ -93,11 +107,18 @@ def main(argv: list[str] | None = None) -> None:
         )
 
     args.out.mkdir(parents=True, exist_ok=True)
-    arrays: dict[str, Any] = {"x": x, "label": labels, "name": np.array(names), "group": groups}
+    arrays: dict[str, Any] = {
+        "x": x,
+        "label": labels,
+        "name": np.array(names),
+        "group": groups,
+        "dhash": bits,  # for scripts/dup_radius_sweep.py
+    }
     report: dict[str, Any] = {
         "n_images": len(records),
         "size": args.size,
-        "crop_px": carinthia.CROP,
+        "crop_px": args.crop,
+        "split": args.split,
         "class_counts": {str(k): int((labels == k).sum()) for k in carinthia.LABELS},
         "fingerprint": fingerprint(names),
     }
@@ -130,11 +151,13 @@ def main(argv: list[str] | None = None) -> None:
     }
     report["border_audit"] = border_audit(border, labels, args.seed)
 
-    folds = make_folds(labels, groups, n_folds=args.n_folds, seed=args.seed)
+    # random: every image its own group, so near-duplicates can straddle train and test
+    split_groups = groups if args.split == "grouped" else np.arange(len(groups))
+    folds = make_folds(labels, split_groups, n_folds=args.n_folds, seed=args.seed)
     fold_arrays: dict[str, Any] = {"fingerprint": np.array(report["fingerprint"])}
     report["folds"] = []
     for f in folds:
-        check_disjoint(f, groups)
+        check_disjoint(f, split_groups)
         for part in ("train", "val", "test", "novel"):
             fold_arrays[f"f{f.fold}_{part}"] = getattr(f, part)
         report["folds"].append(

@@ -1,0 +1,22 @@
+# A+ round 2 ablations: DINOv2 ViT-S, seed 0, 5 folds, one safeguard or choice changed per block.
+# Prepare the ablation caches first: sbatch jobs/myriad/prepare_ablation.sh
+model.arch=dinov2_vits14 split.fold=0 data.path=data/processed/ablation_random/carinthia_256.npz data.folds=data/processed/ablation_random/carinthia_folds.npz output.root=runs/sem_ablation_runs/random
+model.arch=dinov2_vits14 split.fold=1 data.path=data/processed/ablation_random/carinthia_256.npz data.folds=data/processed/ablation_random/carinthia_folds.npz output.root=runs/sem_ablation_runs/random
+model.arch=dinov2_vits14 split.fold=2 data.path=data/processed/ablation_random/carinthia_256.npz data.folds=data/processed/ablation_random/carinthia_folds.npz output.root=runs/sem_ablation_runs/random
+model.arch=dinov2_vits14 split.fold=3 data.path=data/processed/ablation_random/carinthia_256.npz data.folds=data/processed/ablation_random/carinthia_folds.npz output.root=runs/sem_ablation_runs/random
+model.arch=dinov2_vits14 split.fold=4 data.path=data/processed/ablation_random/carinthia_256.npz data.folds=data/processed/ablation_random/carinthia_folds.npz output.root=runs/sem_ablation_runs/random
+model.arch=dinov2_vits14 split.fold=0 data.path=data/processed/ablation_nocrop/carinthia_256.npz data.folds=data/processed/ablation_nocrop/carinthia_folds.npz output.root=runs/sem_ablation_runs/nocrop
+model.arch=dinov2_vits14 split.fold=1 data.path=data/processed/ablation_nocrop/carinthia_256.npz data.folds=data/processed/ablation_nocrop/carinthia_folds.npz output.root=runs/sem_ablation_runs/nocrop
+model.arch=dinov2_vits14 split.fold=2 data.path=data/processed/ablation_nocrop/carinthia_256.npz data.folds=data/processed/ablation_nocrop/carinthia_folds.npz output.root=runs/sem_ablation_runs/nocrop
+model.arch=dinov2_vits14 split.fold=3 data.path=data/processed/ablation_nocrop/carinthia_256.npz data.folds=data/processed/ablation_nocrop/carinthia_folds.npz output.root=runs/sem_ablation_runs/nocrop
+model.arch=dinov2_vits14 split.fold=4 data.path=data/processed/ablation_nocrop/carinthia_256.npz data.folds=data/processed/ablation_nocrop/carinthia_folds.npz output.root=runs/sem_ablation_runs/nocrop
+model.arch=dinov2_vits14 split.fold=0 loss.name=ce output.root=runs/sem_ablation_runs/ce
+model.arch=dinov2_vits14 split.fold=1 loss.name=ce output.root=runs/sem_ablation_runs/ce
+model.arch=dinov2_vits14 split.fold=2 loss.name=ce output.root=runs/sem_ablation_runs/ce
+model.arch=dinov2_vits14 split.fold=3 loss.name=ce output.root=runs/sem_ablation_runs/ce
+model.arch=dinov2_vits14 split.fold=4 loss.name=ce output.root=runs/sem_ablation_runs/ce
+model.arch=dinov2_vits14 split.fold=0 train.augment_strength=0 output.root=runs/sem_ablation_runs/noaug
+model.arch=dinov2_vits14 split.fold=1 train.augment_strength=0 output.root=runs/sem_ablation_runs/noaug
+model.arch=dinov2_vits14 split.fold=2 train.augment_strength=0 output.root=runs/sem_ablation_runs/noaug
+model.arch=dinov2_vits14 split.fold=3 train.augment_strength=0 output.root=runs/sem_ablation_runs/noaug
+model.arch=dinov2_vits14 split.fold=4 train.augment_strength=0 output.root=runs/sem_ablation_runs/noaug

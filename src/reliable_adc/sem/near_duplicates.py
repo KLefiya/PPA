@@ -37,8 +37,13 @@ def group_near_duplicates(
     over-merging is visible.
     """
     bits = np.stack([dhash(im, hash_size) for im in images])
+    return groups_from_bits(bits, radius)
+
+
+def groups_from_bits(bits: np.ndarray, radius: int) -> np.ndarray:
+    """Groups from precomputed dHash bits (the prepare script stores them)."""
     close = hamming_matrix(bits) <= radius
-    parent = np.arange(len(images))
+    parent = np.arange(len(bits))
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -50,6 +55,6 @@ def group_near_duplicates(
         ri, rj = find(int(i)), find(int(j))
         if ri != rj:
             parent[max(ri, rj)] = min(ri, rj)
-    roots = np.array([find(i) for i in range(len(images))])
+    roots = np.array([find(i) for i in range(len(bits))])
     _, groups = np.unique(roots, return_inverse=True)
     return groups
