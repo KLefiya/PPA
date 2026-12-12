@@ -5,7 +5,9 @@ training pairs; test templates are never seen, except as defect-free negatives f
 the image-level AUROC. Each test image gets the same simulated misalignment and
 illumination drift as in ``run_refcompare.py`` (same seeds), but nothing is
 registered: ground-truth boxes are moved into the perturbed image's coordinates
-with the known transform instead. Detections are scored with the same matching,
+with the known transform instead, and the border margin is applied in template
+coordinates (detection centres are mapped back), so the scored defects are the
+same at every level and for both methods. Detections are scored with the same matching,
 box-size convention and border margin as template comparison.
 
 The detection threshold and minimum area are tuned for hit-F1 on the first
@@ -27,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 
 from reliable_adc.inspection import deeppcb, perturb
@@ -45,12 +48,25 @@ QUANTILES = (0.99, 0.995, 0.998, 0.999, 0.9995, 0.9999)
 MIN_AREAS = (10, 20, 40, 80)
 
 
-def perturbed(pair: deeppcb.Pair, level: str, seed: int) -> tuple[np.ndarray, Any, Any]:
-    """Moved test image, its ground truth in moved coordinates, and labels."""
+def perturbed(
+    pair: deeppcb.Pair, level: str, seed: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Moved test image, the scored ground truth in moved coordinates, its labels, and
+    the map from moved back to template coordinates.
+
+    The border margin is applied in template coordinates, as in template comparison,
+    so every level and both methods are scored on the same defects.
+    """
     _, test, gt, labels = deeppcb.load_pair(pair)
     rng = np.random.default_rng([seed, int(pair.sample_id), perturb.LEVELS.index(level)])
     moved, m = perturb.apply(test, perturb.sample_misalignment(rng, level), rng)
-    return moved, warp_boxes(gt, m), labels
+    keep = central(gt, test.shape, MARGIN)
+    return moved, warp_boxes(gt[keep], m), labels[keep], cv2.invertAffineTransform(m)
+
+
+def in_region(boxes: np.ndarray, back: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Detections (moved coordinates) whose centre falls inside the scored template region."""
+    return central(warp_boxes(boxes, back), shape, MARGIN)
 
 
 def tune(
@@ -64,13 +80,12 @@ def tune(
     for q, t in zip(QUANTILES, values, strict=True):
         for a in MIN_AREAS:
             found = tp = n_det = n_gt = 0
-            for amap, (img, gt, _) in zip(maps, data, strict=True):
+            for amap, (img, gt, _, back) in zip(maps, data, strict=True):
                 boxes, _ = detections_from_map(amap, float(t), a)
-                boxes = boxes[central(boxes, img.shape, MARGIN)]
-                g = gt[central(gt, img.shape, MARGIN)]
-                r = score_image(boxes, np.ones(len(boxes)), g, np.zeros(len(g), int))
+                boxes = boxes[in_region(boxes, back, img.shape)]
+                r = score_image(boxes, np.ones(len(boxes)), gt, np.zeros(len(gt), int))
                 found, tp = found + int(r.found_hit.sum()), tp + int(r.tp_hit.sum())
-                n_det, n_gt = n_det + len(boxes), n_gt + len(g)
+                n_det, n_gt = n_det + len(boxes), n_gt + len(gt)
             p = tp / n_det if n_det else 0.0
             rec = found / max(n_gt, 1)
             f1 = 2 * p * rec / (p + rec) if p + rec else 0.0
@@ -91,38 +106,44 @@ def evaluate(
 ) -> list[dict[str, Any]]:
     entries = []
     for level in levels:
-        results, image_scores, seconds = [], [], []
+        results, seconds = [], []
         for i in range(0, len(pairs), batch):
             data = [perturbed(p, level, seed) for p in pairs[i : i + batch]]
             t0 = time.perf_counter()
             maps = model.score(np.stack([d[0] for d in data]), batch)
             seconds.append((time.perf_counter() - t0) / len(data))
-            for amap, (img, gt, labels) in zip(maps, data, strict=True):
-                keep = central(gt, img.shape, MARGIN)
+            for amap, (img, gt, labels, back) in zip(maps, data, strict=True):
                 boxes, scores = detections_from_map(amap, threshold, min_area)
-                inside = central(boxes, img.shape, MARGIN)
+                inside = in_region(boxes, back, img.shape)
                 boxes = expand_boxes(boxes[inside], min_box, img.shape)
-                results.append(score_image(boxes, scores[inside], gt[keep], labels[keep]))
-                image_scores.append(float(amap.max()))
+                results.append(score_image(boxes, scores[inside], gt, labels))
         entries.append(
             {
                 "level": level,
                 "metrics": summarise(results, len(deeppcb.CLASSES)),
-                "max_score_defect_images": image_scores,
                 "seconds_per_image": float(np.mean(seconds)),
             }
         )
     return entries
 
 
-def image_auroc(
-    model: PatchCore, pairs: list[deeppcb.Pair], defect: list[float], batch: int
-) -> float:
-    """Defect test images vs their (never-seen, defect-free) templates, by peak score."""
-    templates = np.stack([deeppcb.load_gray(p.template_path) for p in pairs])
-    normal = model.score(templates, batch).max(axis=(1, 2))
+def image_auroc(model: PatchCore, pairs: list[deeppcb.Pair], batch: int) -> float:
+    """Unperturbed defect test images vs their never-seen templates, by peak score."""
+
+    def peaks(paths: list[Path]) -> np.ndarray:
+        return np.concatenate(
+            [
+                model.score(
+                    np.stack([deeppcb.load_gray(p) for p in paths[i : i + batch]]), batch
+                ).max(axis=(1, 2))
+                for i in range(0, len(paths), batch)
+            ]
+        )
+
+    normal = peaks([p.template_path for p in pairs])
+    defect = peaks([p.test_path for p in pairs])
     y = np.r_[np.zeros(len(normal)), np.ones(len(defect))]
-    return auroc(np.r_[normal, np.asarray(defect)], y)
+    return auroc(np.r_[normal, defect], y)
 
 
 def summary_markdown(res: dict[str, Any]) -> str:
@@ -197,7 +218,6 @@ def main(argv: list[str] | None = None) -> None:
     log.info("tuned threshold %.4f, min area %d", threshold, min_area)
     min_box = deeppcb.median_box_size(train)
     levels = evaluate(model, test, args.levels, threshold, min_area, min_box, args.seed, args.batch)
-    none = next((e for e in levels if e["level"] == "none"), levels[0])
     res: dict[str, Any] = {
         "arch": args.arch,
         "n_bank": model.n_bank,
@@ -207,7 +227,7 @@ def main(argv: list[str] | None = None) -> None:
         "threshold": threshold,
         "min_area": min_area,
         "tuning": table,
-        "image_auroc": image_auroc(model, test, none["max_score_defect_images"], args.batch),
+        "image_auroc": image_auroc(model, test, args.batch),
         "levels": levels,
     }
     args.out.mkdir(parents=True, exist_ok=True)

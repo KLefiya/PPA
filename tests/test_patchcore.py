@@ -107,3 +107,34 @@ def test_run_patchcore_script(tmp_path):
         assert e["metrics"]["n_images"] == 2 and 0 <= e["metrics"]["recall_hit"] <= 1
     assert 0 <= res["image_auroc"] <= 1
     assert "| strong |" in (out / "summary.md").read_text()
+    # the image-level AUROC uses unperturbed images whatever levels are run
+    out2 = tmp_path / "out2"
+    mod.main(mod_args(root, out2))
+    assert json.loads((out2 / "results.json").read_text())["image_auroc"] == res["image_auroc"]
+
+
+def mod_args(root: Path, out: Path) -> list[str]:
+    return [
+        "--root", str(root), "--out", str(out), "--arch", "resnet18", "--no-pretrained",
+        "--dim", "32", "--coreset", "200", "--tune", "2", "--levels", "strong",
+    ]  # fmt: skip
+
+
+def test_margin_is_applied_in_template_coordinates(tmp_path):
+    from reliable_adc.inspection import deeppcb
+    from reliable_adc.inspection.evaluate import central
+
+    root = tmp_path / "PCBData"
+    write_fake_deeppcb(root, n=1)
+    spec = importlib.util.spec_from_file_location("rp", Path("scripts/run_patchcore.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    pair = deeppcb.read_list(root, "test.txt")[0]
+    template, _, gt, _ = deeppcb.load_pair(pair)
+    n_ref = int(central(gt, template.shape, mod.MARGIN).sum())
+    for level in ("none", "mild", "strong"):
+        moved, g, labels, back = mod.perturbed(pair, level, seed=0)
+        assert len(g) == len(labels) == n_ref
+        # moving the scored boxes back recovers their template-coordinate centres
+        np.testing.assert_array_equal(mod.in_region(g, back, moved.shape), np.ones(n_ref, bool))
