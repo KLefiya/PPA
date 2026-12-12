@@ -89,22 +89,30 @@ def is_normalised(logits: np.ndarray, atol: float = 1e-4) -> bool:
     return bool(np.allclose(logsumexp(logits, axis=1), 0.0, atol=atol))
 
 
-def feature_scores(members: Sequence[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
+def feature_scores(
+    members: Sequence[dict[str, np.ndarray]], val_index: np.ndarray | None = None
+) -> dict[str, np.ndarray]:
     """Mahalanobis and kNN novelty scores on test and novel images, averaged over members.
 
     For a single run this is that run's scores; for a seed ensemble each member is
     scored in its own embedding space and the scores are averaged, so the ensemble
     row reflects every member rather than the first.
+
+    With ``val_index`` and saved ``val_features``, the selected validation rows are
+    scored too (``*_val``), for setting a novelty-gate cut-off.
     """
-    out: dict[str, list[np.ndarray]] = {
-        k: [] for k in ("maha_test", "maha_novel", "knn_test", "knn_novel")
-    }
+    parts = ["test", "novel"]
+    if val_index is not None and all("val_features" in f for f in members):
+        parts.append("val")
+    out: dict[str, list[np.ndarray]] = {f"{s}_{p}": [] for s in ("maha", "knn") for p in parts}
     for f in members:
         tf, ty = f["train_features"], f["train_y"]
-        out["maha_test"].append(mahalanobis_scores(tf, ty, f["test_features"]))
-        out["maha_novel"].append(mahalanobis_scores(tf, ty, f["novel_features"]))
-        out["knn_test"].append(knn_scores(tf, f["test_features"]))
-        out["knn_novel"].append(knn_scores(tf, f["novel_features"]))
+        for p in parts:
+            q = f[f"{p}_features"]
+            if p == "val":
+                q = q[val_index]
+            out[f"maha_{p}"].append(mahalanobis_scores(tf, ty, q))
+            out[f"knn_{p}"].append(knn_scores(tf, q))
     return {k: np.mean(np.stack(v), axis=0) for k, v in out.items()}
 
 
@@ -173,9 +181,18 @@ def evaluate_run(
             out["auroc_energy"] = auroc(energy["test_logits"], energy["novel_logits"])
         if features is not None:
             members = [features] if isinstance(features, dict) else list(features)
-            fs = feature_scores(members)
+            fs = feature_scores(members, half_r)
             out["auroc_mahalanobis"] = auroc(fs["maha_test"], fs["maha_novel"])
             out["auroc_knn"] = auroc(fs["knn_test"], fs["knn_novel"])
+            if "knn_val" in fs:
+                from reliable_adc.sem.novelty import routing_table
+
+                gates = {
+                    g: {p: fs[f"{key}_{p}"] for p in ("val", "test", "novel")}
+                    for g, key in (("knn", "knn"), ("mahalanobis", "maha"))
+                }
+                routed = routing_table(p_val, y_r, p_test, ty, p_novel, gates)
+                out.update({f"gate_{k}": v for k, v in routed.items()})
 
     if shift:
         q = calibrate(p_val, y_r, 0.1, score="lac")

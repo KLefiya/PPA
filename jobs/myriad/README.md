@@ -120,6 +120,7 @@ sbatch --array=1-5 jobs/myriad/train_unet.sh jobs/myriad/manifests/a1_unet.txt  
 
 ```bash
 sbatch jobs/myriad/sem_reliability.sh    # -> runs/sem_reliability/summary.md
+sbatch jobs/myriad/sem_loco.sh           # leave-one-class-out novelty -> runs/sem/loco/summary.md
 ```
 
 ## Notes

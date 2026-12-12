@@ -140,6 +140,22 @@ def summary_markdown(models: dict[str, dict[str, dict[str, float]]]) -> str:
             ("AUROC kNN", "auroc_knn"),
         ],
     )
+    gated = []
+    for policy, label in (
+        ("conf", "confidence only"),
+        ("knn0.95", "kNN gate"),
+        ("mahalanobis0.95", "Mahalanobis gate"),
+    ):
+        gated += [
+            (f"{label}: auto share", f"gate_{policy}_auto_share"),
+            ("risk", f"gate_{policy}_risk"),
+            ("novel auto", f"gate_{policy}_novel_auto"),
+        ]
+    if any("gate_conf_auto_share" in m for m in models.values()):
+        table(
+            "Novelty-gated routing at a 1% target (gates keep 95% of closed validation images)",
+            gated,
+        )
     shift_keys = sorted(
         {
             k[len("shift_") : -len("_macro_f1")]

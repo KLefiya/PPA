@@ -158,3 +158,34 @@ differ only in their seed). It reuses the M2 functions unchanged on saved output
    scores are computed in its own space and averaged;
 4. imaging shift: macro-F1, ECE, and the realised risk of the 1% threshold chosen on
    clean data, on each corrupted copy of the test set.
+
+### Novelty-gated routing
+
+The first reliability run showed that confidence does not stop unseen defect types.
+At the 1% target, 73-100% of the 12 rare-class images were auto-classified, while
+Mahalanobis and kNN separated them at AUROC 0.98-0.99. `sem/novelty.py` therefore
+puts a feature-space gate in front of the confidence threshold:
+
+1. a kNN or Mahalanobis score is computed for every image, and the gate's cut-off
+   is set so that a chosen share (`keep`, 95% or 99%) of closed-set validation
+   images pass. The scores come from the threshold half of the validation slice;
+2. the confidence threshold for the risk target is chosen on the validation images
+   that pass the gate;
+3. an image is auto-classified only when it passes both, and everything else goes
+   to review.
+
+For runs whose `features.npz` holds validation embeddings,
+`evaluate_sem_reliability.py` reports the auto share, realised risk and novel leak
+(the share of novel images auto-classified) for confidence only, the kNN gate and
+the Mahalanobis gate.
+
+### Leave-one-class-out
+
+Twelve rare images give wide error bars. `scripts/run_sem_loco.py` (job
+`sem_loco.sh`, CPU) repeats the novelty test with each closed class held out in turn,
+on the frozen DINOv2 and ResNet-50 embeddings: a balanced logistic-regression probe
+is trained on the other three classes of a fold, and every image of the held-out
+class is a novel query. None of those images is ever seen in training, so all of
+them can be used. The novel pool then holds 55 to 4,008 images instead of 12.
+Holding out class 3 leaves a training set of about 400 images from the three small
+classes: this is the hardest case, not a typical one.
