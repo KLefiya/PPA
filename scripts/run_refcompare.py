@@ -37,14 +37,6 @@ log = logging.getLogger("run_refcompare")
 MARGIN = 24
 
 
-def median_box_size(pairs: list[deeppcb.Pair]) -> tuple[float, float]:
-    """Median width and height of annotated boxes (estimated on the training list)."""
-    sizes = np.concatenate(
-        [deeppcb.parse_annotation(p.annotation_path.read_text())[0] for p in pairs]
-    )
-    return float(np.median(sizes[:, 2] - sizes[:, 0])), float(np.median(sizes[:, 3] - sizes[:, 1]))
-
-
 def process_pair(
     pair: deeppcb.Pair,
     levels: list[str],
@@ -190,7 +182,7 @@ def main(argv: list[str] | None = None) -> None:
     tuning: list[dict[str, Any]] = []
     if (args.root / args.train_list).exists():
         train_pairs = deeppcb.read_list(args.root, args.train_list)
-        min_box = median_box_size(train_pairs)
+        min_box = deeppcb.median_box_size(train_pairs)
         log.info("median annotated box %.1f x %.1f px (from %s)", *min_box, args.train_list)
         if args.tune:
             cfg, tuning = tune(train_pairs[: args.tune], args.seed, args.n_jobs)

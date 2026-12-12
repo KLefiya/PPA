@@ -83,3 +83,9 @@ def load_pair(pair: Pair) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarra
     """Return ``(template, test, boxes, labels)``; images are ``uint8`` grayscale."""
     boxes, labels = parse_annotation(pair.annotation_path.read_text())
     return load_gray(pair.template_path), load_gray(pair.test_path), boxes, labels
+
+
+def median_box_size(pairs: list[Pair]) -> tuple[float, float]:
+    """Median width and height of annotated boxes (estimated on a training list)."""
+    sizes = np.concatenate([parse_annotation(p.annotation_path.read_text())[0] for p in pairs])
+    return float(np.median(sizes[:, 2] - sizes[:, 0])), float(np.median(sizes[:, 3] - sizes[:, 1]))
