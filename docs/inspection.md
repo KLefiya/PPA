@@ -82,3 +82,34 @@ mousebites (small bites out of a trace edge) were found only 30-50% of the time.
 python scripts/run_refcompare.py --root data/raw/DeepPCB/PCBData --list test.txt \
     --tune 200 --out runs/refcompare --n-jobs 8
 ```
+
+## Without a reference: PatchCore-style memory
+
+Template comparison needs a registered golden image for every test image. That
+holds for die-to-die and die-to-database inspection, but not when there is no
+reference (a new layout, a macro defect, an unpatterned area). The usual
+reference-free alternative is to learn what normal looks like from defect-free
+images. `inspection/patchcore.py` implements the PatchCore recipe (Roth et al.,
+CVPR 2022):
+
+1. **Embed**: ImageNet `wide_resnet50_2` (or `resnet18`) `layer2` and `layer3`
+   features, each averaged over 3 x 3 neighbours, `layer3` upsampled to the stride-8
+   grid, concatenated and reduced to 256 dimensions by a fixed random projection.
+2. **Memory**: 200k patches randomly pre-sampled from the defect-free images
+   (spread evenly over them), reduced to 10k by greedy k-centre coreset selection.
+3. **Score**: nearest-neighbour distance in the bank per patch, upsampled to the
+   image and smoothed (sigma 4).
+4. **Detect**: threshold the map; each connected region above `min_area` becomes a
+   box scored by its peak anomaly.
+
+`scripts/run_patchcore.py` (job `patchcore.sh`) builds the bank from the
+**templates of the training pairs** only. Threshold (one of six quantiles of the
+tuning maps) and minimum area are chosen by hit-F1 on the first 100 training pairs
+at the mild level, and those pairs' templates are kept out of the bank: a tuning
+image whose own template sits in the memory would look more normal than any test
+image. Test images get exactly the same perturbations as in `run_refcompare.py`
+(same seeds). Nothing is registered: the ground-truth boxes are moved into the
+perturbed image's coordinates with the known transform instead. Matching, the
+box-size convention and the border margin are the ones above, so the two tables can
+be read side by side. The report adds an image-level AUROC (defect test images vs
+their never-seen templates, by peak anomaly).

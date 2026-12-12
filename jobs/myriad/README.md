@@ -139,6 +139,15 @@ sbatch jobs/myriad/sem_quantize.sh       # FP32 vs INT8 dynamic/static -> runs/s
 sbatch jobs/myriad/sem_classical_speed.sh  # denoising presets -> runs/sem_classical_speed/speed.md
 ```
 
+## 12. A+ round 2: reference-free inspection on DeepPCB (GPU)
+
+Once, on the login node, fetch the backbones:
+
+```bash
+python -c "from reliable_adc.inspection.patchcore import PatchEmbedder as P; P('wide_resnet50_2'); P('resnet18')"
+sbatch jobs/myriad/patchcore.sh          # -> runs/patchcore/<arch>/summary.md
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on
