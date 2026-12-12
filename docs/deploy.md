@@ -62,3 +62,29 @@ Runtime `lib/` on `LD_LIBRARY_PATH`. The code builds against OpenCV 4 and 5.
 `--threads N` for more) for the classical pipeline and for the network separately.
 On the development container (CPU, one thread, random weights): classical about
 50 ms, ResNet-18 about 25 ms, DINOv2 ViT-S/14 about 100 ms per image.
+
+## INT8 quantization
+
+`scripts/quantize_sem_onnx.py` (`sem/quantize.py`, job `jobs/myriad/sem_quantize.sh`)
+makes two INT8 copies of an export with ONNX Runtime and compares them with FP32 on
+the run's own test fold:
+
+- **dynamic**: int8 MatMul/Gemm weights, activations quantized per batch at run
+  time; no data. Convolutions stay in float (int8 `ConvInteger` has no CPU kernel
+  in ONNX Runtime 1.18, the oldest release the `deploy` extra allows, and is slow
+  where it exists), so for a CNN only the head changes; this is the transformer
+  recipe.
+- **static**: QDQ, per-channel int8 weights, activation ranges calibrated on 256 of
+  the run's *training* images.
+
+Only Conv, MatMul and Gemm are quantized; resize, normalisation, temperature and
+softmax stay in float. The report gives accuracy, macro-F1, ECE, agreement with
+FP32, the largest probability change, file size and single-thread latency at batch
+1, 8 and 32. Because quantization moves the probabilities, selective risk at the 1%
+target is reported twice: with the FP32 confidence threshold reused (what happens if
+a team swaps the model file and keeps the config) and with a threshold refitted on
+the INT8 model's own validation outputs.
+
+The torch.export-based exporter stores some intermediate shapes from the example
+batch, which the quantizer's shape inference rejects; those annotations are dropped
+before quantizing.

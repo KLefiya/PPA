@@ -132,6 +132,12 @@ sbatch --array=1-$N jobs/myriad/train_sem.sh jobs/myriad/manifests/a2_ablation.t
 sbatch jobs/myriad/sem_ablation.sh       # after the array -> runs/sem_ablation/ablation.md
 ```
 
+## 11. A+ round 2: INT8 deployment (CPU, after the SEM runs)
+
+```bash
+sbatch jobs/myriad/sem_quantize.sh       # FP32 vs INT8 dynamic/static -> runs/sem_quant/quant.md
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on
