@@ -94,7 +94,9 @@ def test_quantize_script_on_a_trained_run(tmp_path):
     assert res["fp32"]["argmax_agreement"] == 1.0
     for v in ("int8_dynamic", "int8_static"):
         assert (tmp_path / "deploy" / f"r18.{v}.onnx").exists()
-        assert res[v]["size_mb"] < res["fp32"]["size_mb"]
         assert 0.0 <= res[v]["argmax_agreement"] <= 1.0
         assert res[v]["latency_1thread"]["4"]["images_per_s"] > 0
+    # static quantizes the convolutions; dynamic only the linear head of a CNN
+    assert res["int8_static"]["size_mb"] < 0.5 * res["fp32"]["size_mb"]
+    assert res["int8_dynamic"]["size_mb"] > 0.9 * res["fp32"]["size_mb"]
     assert "int8_static" in (out / "quant.md").read_text()

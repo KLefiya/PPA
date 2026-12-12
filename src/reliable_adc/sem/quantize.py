@@ -3,11 +3,12 @@
 Two ONNX Runtime recipes are compared with the FP32 export:
 
 * **dynamic**: weights of MatMul/Gemm stored as int8, activations quantized on the
-  fly per batch. No calibration data; the usual choice for transformers.
+  fly per batch. No calibration data; the usual choice for transformers. Convolutions
+  stay in float, so for a CNN this touches only the classifier head.
 * **static**: QDQ format, per-channel int8 weights and activation ranges fixed from
   calibration images (training images only, so the test fold stays untouched).
 
-Only Conv, MatMul and Gemm are quantized. The resize, normalisation, temperature
+Only Conv, MatMul and Gemm are quantized (static). The resize, normalisation, temperature
 and softmax at the ends of the graph stay in float, so calibrated probabilities keep
 their meaning. Quantization changes the probabilities, so a confidence threshold
 chosen on FP32 outputs is not automatically valid for the INT8 model: the
@@ -27,6 +28,10 @@ from reliable_adc.metrics import ece, macro_f1
 from reliable_adc.uncertainty.selective import threshold_for_risk
 
 QUANT_OPS = ["Conv", "MatMul", "Gemm"]
+# Dynamic quantization leaves convolutions in float: ConvInteger with int8 weights
+# has no CPU kernel in ONNX Runtime 1.18 (the oldest
+# release the deploy extra allows) and is slow where it exists.
+DYNAMIC_OPS = ["MatMul", "Gemm"]
 MODES = ("dynamic", "static")
 
 
@@ -83,7 +88,7 @@ def _quantize(src: Path, out: Path, mode: str, calibration: np.ndarray | None) -
 
     if mode == "dynamic":
         quantize_dynamic(
-            str(src), str(out), weight_type=QuantType.QInt8, op_types_to_quantize=QUANT_OPS
+            str(src), str(out), weight_type=QuantType.QInt8, op_types_to_quantize=DYNAMIC_OPS
         )
     elif mode == "static":
         if calibration is None or len(calibration) == 0:

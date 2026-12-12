@@ -69,7 +69,11 @@ On the development container (CPU, one thread, random weights): classical about
 makes two INT8 copies of an export with ONNX Runtime and compares them with FP32 on
 the run's own test fold:
 
-- **dynamic**: int8 weights, activations quantized per batch at run time; no data.
+- **dynamic**: int8 MatMul/Gemm weights, activations quantized per batch at run
+  time; no data. Convolutions stay in float (int8 `ConvInteger` has no CPU kernel
+  in ONNX Runtime 1.18, the oldest release the `deploy` extra allows, and is slow
+  where it exists), so for a CNN only the head changes; this is the transformer
+  recipe.
 - **static**: QDQ, per-channel int8 weights, activation ranges calibrated on 256 of
   the run's *training* images.
 
@@ -83,7 +87,4 @@ the INT8 model's own validation outputs.
 
 The torch.export-based exporter stores some intermediate shapes from the example
 batch, which the quantizer's shape inference rejects; those annotations are dropped
-before quantizing. On the development container (random-weight ResNet-18, CPU),
-dynamic quantization of convolutions was *slower* than FP32 (ConvInteger has no
-fast kernel there), while static QDQ was about as fast at batch 1 and faster at
-larger batches; dynamic is the variant meant for the transformer.
+before quantizing.
