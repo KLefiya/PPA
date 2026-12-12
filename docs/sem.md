@@ -189,3 +189,20 @@ class is a novel query. None of those images is ever seen in training, so all of
 them can be used. The novel pool then holds 55 to 4,008 images instead of 12.
 Holding out class 3 leaves a training set of about 400 images from the three small
 classes: this is the hardest case, not a typical one.
+
+### Shift detection and recalibration
+
+Thresholds chosen on clean data break under heavy imaging shift: in the first run,
+single models realised 2.9-5% risk at the 1% target under blur, charging and noise
+at severity 3. `sem/shift_response.py` applies the two responses that M2 tested on
+wafer maps, for every corrupted copy of the test set:
+
+- **detect**: BBSD (a KS test per softmax dimension with a Bonferroni correction)
+  between clean validation probabilities and random batches of 10, 25 or 50 new
+  images. The share of flagged batches is the detection power; on clean test
+  images it is the false-alarm rate;
+- **recalibrate**: refit the 1% threshold and the LAC 90% quantile on 50, 100 or
+  200 reviewed shifted images (20 random draws), and report realised risk (mean and
+  90th percentile) and coverage on the rest.
+
+Both appear as tables in `runs/sem_reliability/summary.md`.

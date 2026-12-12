@@ -175,6 +175,16 @@ def summary_markdown(models: dict[str, dict[str, dict[str, float]]]) -> str:
             "Imaging shift: macro-F1 and realised risk at the 1% threshold chosen on clean data",
             cols,
         )
+        det = [("clean (false alarm)", "shiftdet_clean_b25")]
+        det += [(s, f"shiftdet_{s}_b25") for s in shift_keys]
+        table("Shift detection (BBSD): share of 25-image batches flagged at the 5% level", det)
+        rec = []
+        for s in shift_keys:
+            rec += [
+                (f"{s} risk", f"recal_{s}_n100_risk"),
+                ("coverage", f"recal_{s}_n100_coverage"),
+            ]
+        table("After recalibrating on 100 reviewed shifted images: risk and coverage at 1%", rec)
     return "\n\n".join(parts) + "\n"
 
 
