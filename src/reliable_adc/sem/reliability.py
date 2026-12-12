@@ -12,7 +12,9 @@ Everything works on saved outputs (``logits.npz``, optional ``features.npz`` and
    (each one is an error by definition) and how well novelty scores separate them
    from closed-set test images (AUROC).
 4. On the imaging-shifted test images: whether the thresholds chosen on clean
-   validation data still deliver their target.
+   validation data still deliver their target, whether BBSD flags the shift from
+   outputs alone, and what a few reviewed shifted images recover
+   (``sem/shift_response.py``).
 """
 
 from __future__ import annotations
@@ -195,6 +197,10 @@ def evaluate_run(
                 out.update({f"gate_{k}": v for k, v in routed.items()})
 
     if shift:
+        from reliable_adc.sem.shift_response import shift_response
+
+        shifted = {n: lg for n, lg in shift.items() if n != "test_y"}
+        out.update(shift_response(p_val, p_test, shifted, ty, temp, seed=seed))
         q = calibrate(p_val, y_r, 0.1, score="lac")
         for name, lg in shift.items():
             if name == "test_y":
