@@ -136,6 +136,7 @@ sbatch jobs/myriad/sem_ablation.sh       # after the array -> runs/sem_ablation/
 
 ```bash
 sbatch jobs/myriad/sem_quantize.sh       # FP32 vs INT8 dynamic/static -> runs/sem_quant/quant.md
+sbatch jobs/myriad/sem_classical_speed.sh  # denoising presets -> runs/sem_classical_speed/speed.md
 ```
 
 ## Notes

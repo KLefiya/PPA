@@ -2,7 +2,8 @@
 
 Usage:
     python scripts/check_cpp_parity.py --binary cpp/build/sem_infer --images list.txt \
-        --model deploy/model.onnx [--run runs/sem/<run>] --out runs/cpp_parity
+        --model deploy/model.onnx [--run runs/sem/<run>] --out runs/cpp_parity \
+        [--preset nlm_s11] [--batch 16]
 
 Checks, per image: the classical mask (IoU between the C++ and Python masks) and,
 with ``--model``, the class probabilities from C++ ONNX Runtime against Python ONNX
@@ -24,7 +25,7 @@ import cv2
 import numpy as np
 
 from reliable_adc.sem import carinthia
-from reliable_adc.sem.classical import dice_iou, segment
+from reliable_adc.sem.classical import PRESETS, dice_iou, segment
 
 CACHE_SIZE = 256
 
@@ -35,7 +36,13 @@ def python_prepare(path: str) -> np.ndarray:
 
 
 def run_binary(
-    binary: Path, images: Path, model: Path | None, repeat: int, work: Path
+    binary: Path,
+    images: Path,
+    model: Path | None,
+    repeat: int,
+    work: Path,
+    preset: str = "nlm",
+    batch: int = 1,
 ) -> tuple[list[dict[str, str]], str]:
     masks = work / "masks"
     masks.mkdir(parents=True, exist_ok=True)
@@ -50,6 +57,10 @@ def run_binary(
         str(repeat),
         "--mask-dir",
         str(masks),
+        "--preset",
+        preset,
+        "--batch",
+        str(batch),
     ]
     if model is not None:
         cmd += ["--model", str(model)]
@@ -59,17 +70,25 @@ def run_binary(
 
 
 def compare(
-    binary: Path, images: Path, model: Path | None, run: Path | None, repeat: int = 3
+    binary: Path,
+    images: Path,
+    model: Path | None,
+    run: Path | None,
+    repeat: int = 3,
+    preset: str = "nlm",
+    batch: int = 1,
 ) -> dict[str, Any]:
     paths = [p for p in images.read_text().splitlines() if p.strip()]
+    cfg = PRESETS[preset]
     with tempfile.TemporaryDirectory() as tmp:
-        rows, stdout = run_binary(binary, images, model, repeat, Path(tmp))
+        rows, stdout = run_binary(binary, images, model, repeat, Path(tmp), preset, batch)
         prepared = np.stack([python_prepare(p) for p in paths])
         ious = []
         for i, img in enumerate(prepared):
             cpp_mask = cv2.imread(str(Path(tmp) / "masks" / f"{i}.png"), cv2.IMREAD_GRAYSCALE) > 0
-            ious.append(dice_iou(segment(img), cpp_mask)[1])
+            ious.append(dice_iou(segment(img, cfg), cpp_mask)[1])
     result: dict[str, Any] = {
+        "preset": preset,
         "n_images": len(paths),
         "mask_iou_mean": float(np.mean(ious)),
         "mask_iou_min": float(np.min(ious)),
@@ -127,9 +146,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model", type=Path, default=None)
     ap.add_argument("--run", type=Path, default=None)
     ap.add_argument("--repeat", type=int, default=20)
+    ap.add_argument("--preset", choices=sorted(PRESETS), default="nlm")
+    ap.add_argument("--batch", type=int, default=1, help="also time ONNX on batches of N")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    result = compare(args.binary, args.images, args.model, args.run, args.repeat)
+    result = compare(
+        args.binary, args.images, args.model, args.run, args.repeat, args.preset, args.batch
+    )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "parity.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))

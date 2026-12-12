@@ -88,3 +88,31 @@ the INT8 model's own validation outputs.
 The torch.export-based exporter stores some intermediate shapes from the example
 batch, which the quantizer's shape inference rejects; those annotations are dropped
 before quantizing.
+
+## Classical stage speed
+
+Non-local means with a 21 px search window is about 95% of the classical
+pipeline's time (92 ms per image on a Xeon 6240 thread). `ClassicalConfig` now
+takes a denoiser and NLM window sizes, and named presets live in
+`reliable_adc.sem.classical.PRESETS` and `sem::preset` (C++), which must stay
+the same table: the CI parity job checks every preset's masks against Python.
+
+| preset | denoiser |
+|---|---|
+| `nlm` (default) | NLM, template 7, search 21 |
+| `nlm_s11` | NLM, template 7, search 11 |
+| `nlm_t5s11` | NLM, template 5, search 11 |
+| `nlm_t3s7` | NLM, template 3, search 7 |
+| `bilateral` | bilateral, d 7, sigma colour 30, sigma space 5 |
+| `median` | 5 x 5 median |
+
+`scripts/classical_speed_sweep.py` (job `sem_classical_speed.sh`) reports, per
+preset, Dice against the Carinthia-S masks, agreement with the default masks and
+single-thread latency, and the job reruns the LightGBM baseline with each faster
+preset (`run_sem_classical.py --preset`), so the speed-up is priced in macro-F1
+and not only in Dice. On the development container (one thread, 256 x 256)
+the denoising step alone takes about 50, 17, 7, 0.7 and 0.2 ms for `nlm`,
+`nlm_s11`, `nlm_t3s7`, `bilateral` and `median`.
+
+`sem_infer --preset NAME` selects a preset; `--batch N` also times the network on
+batches of N images and prints images per second.
