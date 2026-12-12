@@ -123,6 +123,15 @@ sbatch jobs/myriad/sem_reliability.sh    # -> runs/sem_reliability/summary.md
 sbatch jobs/myriad/sem_loco.sh           # leave-one-class-out novelty -> runs/sem/loco/summary.md
 ```
 
+## 10. A+ round 2: ablations
+
+```bash
+sbatch jobs/myriad/prepare_ablation.sh   # ablation caches + dHash radius sweep (CPU)
+N=$(grep -cv '^#' jobs/myriad/manifests/a2_ablation.txt)
+sbatch --array=1-$N jobs/myriad/train_sem.sh jobs/myriad/manifests/a2_ablation.txt
+sbatch jobs/myriad/sem_ablation.sh       # after the array -> runs/sem_ablation/ablation.md
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on

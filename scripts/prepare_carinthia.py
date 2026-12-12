@@ -4,6 +4,11 @@ Usage:
     python scripts/prepare_carinthia.py --data data/raw/carinthia_s/data \
         --out data/processed --size 256
 
+Ablations (to measure what the safeguards are worth; never for the main results):
+``--crop 0`` keeps the border strip that leaks class 6, and ``--split random``
+ignores the near-duplicate groups when building folds. Write those to another
+``--out`` folder.
+
 Writes ``carinthia_<size>.npz`` (cropped, resized images; masks if Carinthia-S;
 labels; file names; near-duplicate groups), ``carinthia_folds.npz`` and
 ``carinthia_report.json`` (class counts, mask statistics, near-duplicate groups and
@@ -35,16 +40,16 @@ log = logging.getLogger("prepare_carinthia")
 
 
 def _load(
-    rec: carinthia.Record, size: int
+    rec: carinthia.Record, size: int, crop: int = carinthia.CROP
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
     raw = carinthia.load_image(rec.image_path, crop=0)
-    image = carinthia.crop_border(raw)
+    image = carinthia.crop_border(raw, crop)
     resized = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
     feats_raw = carinthia.border_features(raw)
     feats_cropped = carinthia.border_features(image)
     mask = None
     if rec.mask_path is not None:
-        m = carinthia.load_mask(rec.mask_path)
+        m = carinthia.load_mask(rec.mask_path, crop)
         mask = cv2.resize(m, (size, size), interpolation=cv2.INTER_NEAREST)
     return resized, np.stack([feats_raw, feats_cropped]), image, mask
 
@@ -71,12 +76,19 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--n-folds", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--n-jobs", type=int, default=1)
+    ap.add_argument("--crop", type=int, default=carinthia.CROP, help="0 = ablation only")
+    ap.add_argument(
+        "--split",
+        choices=("grouped", "random"),
+        default="grouped",
+        help="random = ignore near-duplicate groups (ablation only)",
+    )
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     records = carinthia.read_index(args.data)
     log.info("%d records from %s", len(records), args.data)
-    loaded = Parallel(n_jobs=args.n_jobs)(delayed(_load)(r, args.size) for r in records)
+    loaded = Parallel(n_jobs=args.n_jobs)(delayed(_load)(r, args.size, args.crop) for r in records)
     x = np.stack([t[0] for t in loaded])
     border = np.stack([t[1] for t in loaded])
     labels = np.array([r.label for r in records])
@@ -97,7 +109,8 @@ def main(argv: list[str] | None = None) -> None:
     report: dict[str, Any] = {
         "n_images": len(records),
         "size": args.size,
-        "crop_px": carinthia.CROP,
+        "crop_px": args.crop,
+        "split": args.split,
         "class_counts": {str(k): int((labels == k).sum()) for k in carinthia.LABELS},
         "fingerprint": fingerprint(names),
     }
@@ -130,11 +143,13 @@ def main(argv: list[str] | None = None) -> None:
     }
     report["border_audit"] = border_audit(border, labels, args.seed)
 
-    folds = make_folds(labels, groups, n_folds=args.n_folds, seed=args.seed)
+    # random: every image its own group, so near-duplicates can straddle train and test
+    split_groups = groups if args.split == "grouped" else np.arange(len(groups))
+    folds = make_folds(labels, split_groups, n_folds=args.n_folds, seed=args.seed)
     fold_arrays: dict[str, Any] = {"fingerprint": np.array(report["fingerprint"])}
     report["folds"] = []
     for f in folds:
-        check_disjoint(f, groups)
+        check_disjoint(f, split_groups)
         for part in ("train", "val", "test", "novel"):
             fold_arrays[f"f{f.fold}_{part}"] = getattr(f, part)
         report["folds"].append(

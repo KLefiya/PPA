@@ -206,3 +206,33 @@ wafer maps, for every corrupted copy of the test set:
   90th percentile) and coverage on the rest.
 
 Both appear as tables in `runs/sem_reliability/summary.md`.
+
+## Ablations: what each safeguard is worth
+
+The main results use two safeguards and three training choices. Round 2 measures
+each one by changing it alone, on DINOv2 ViT-S, seed 0, all five folds
+(`manifests/a2_ablation.txt`, 20 GPU tasks):
+
+| condition | what changes | cache |
+|---|---|---|
+| `random_split` | folds ignore the near-duplicate groups | `ablation_random` (`--split random`) |
+| `no_crop` | the 2-3 px border strip that leaks class 6 is kept | `ablation_nocrop` (`--crop 0`) |
+| `ce_loss` | plain cross-entropy instead of class-weighted | main |
+| `no_augment` | no D4, jitter or noise augmentation | main |
+
+All the caches hold the same images in the same order (one fingerprint), so the
+runs can be compared image by image. `scripts/analyse_sem_ablation.py` pools each
+condition's test predictions over folds and reports macro-F1 and class-6 recall with
+95% bootstrap intervals. Where the test images match the reference, as for every
+condition except `random_split`, it also reports the paired bootstrap difference to
+the main runs. It also marks test images that have a near-duplicate twin among their
+run's training images, and reports accuracy with and without a twin: under a random
+split, this gap is the leak. ResNet-50 and the scratch ResNet-18 are compared against
+the main runs in the same table, which puts a confidence interval on the model
+ranking.
+
+`scripts/dup_radius_sweep.py` recomputes the near-duplicate groups at dHash radii 0
+to 12 on the main cache. For each radius it reports the largest group and that
+group's diameter in bits: a diameter well above the radius means the group is a
+chain, not a cluster. This tests whether the 206-image group at radius 8 is
+over-merged.
