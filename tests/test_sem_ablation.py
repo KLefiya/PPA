@@ -112,6 +112,22 @@ def test_ablation_script_pairs_conditions_and_finds_twins(tmp_path):
     assert "worse" in (out / "ablation.md").read_text()
 
 
+def test_group_bootstrap_widens_intervals_for_duplicated_images():
+    boot = _script("analyse_sem_ablation").bootstrap
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 6, 40)
+    pred = np.where(rng.random(40) < 0.7, y, (y + 1) % 6)
+    # every image re-imaged 10 times: 400 rows, 40 independent sites
+    yy, pp, groups = np.repeat(y, 10), np.repeat(pred, 10), np.repeat(np.arange(40), 10)
+    iid = boot(yy, pp, n=300)["accuracy"]
+    grouped = boot(yy, pp, n=300, groups=groups)["accuracy"]
+    assert iid["value"] == grouped["value"]
+    assert grouped["hi"] - grouped["lo"] > 2 * (iid["hi"] - iid["lo"])
+    # paired difference of identical predictions stays exactly zero
+    same = boot(yy, pp, pp, n=50, groups=groups)["accuracy"]
+    assert same["lo"] == same["hi"] == 0.0
+
+
 def test_ablation_manifest_lines_are_valid_and_unique():
     from reliable_adc.sem.train import run_name
 

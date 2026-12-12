@@ -2,7 +2,8 @@
 
 Each condition is a set of runs (one per fold) given as ``NAME=GLOB``; the first is
 the reference. For every condition, test predictions are pooled over folds and the
-script reports macro-F1 and class-6 recall with 95% bootstrap intervals. When a
+script reports macro-F1 and class-6 recall with 95% bootstrap intervals; with
+``--data``, whole near-duplicate groups are resampled rather than single images. When a
 condition has exactly the reference's test images (same folds, another model or
 training choice), the difference to the reference is bootstrapped *paired*, over
 the same resampled images, which is far tighter than comparing two intervals.
@@ -77,16 +78,30 @@ def bootstrap(
     ref_pred: np.ndarray | None = None,
     n: int = 1000,
     seed: int = 0,
+    groups: np.ndarray | None = None,
 ) -> dict[str, dict[str, float]]:
-    """Point estimate and 95% interval per metric; with ``ref_pred``, of the paired difference."""
+    """Point estimate and 95% interval per metric; with ``ref_pred``, of the paired difference.
+
+    With ``groups`` (one near-duplicate group id per image), whole groups are drawn
+    with replacement, since re-imaged sites have correlated errors; paired
+    comparisons use the same drawn groups for both predictions.
+    """
     rng = np.random.default_rng(seed)
+    members: list[np.ndarray] | None = None
+    if groups is not None:
+        _, inv = np.unique(groups, return_inverse=True)
+        order = np.argsort(inv, kind="stable")
+        members = np.split(order, np.cumsum(np.bincount(inv))[:-1])
     point = metrics(y, pred)
     if ref_pred is not None:
         ref = metrics(y, ref_pred)
         point = {k: point[k] - ref[k] for k in point}
     draws: dict[str, list[float]] = {k: [] for k in point}
     for _ in range(n):
-        i = rng.integers(0, len(y), len(y))
+        if members is None:
+            i = rng.integers(0, len(y), len(y))
+        else:
+            i = np.concatenate([members[g] for g in rng.integers(0, len(members), len(members))])
         m = metrics(y[i], pred[i])
         if ref_pred is not None:
             r = metrics(y[i], ref_pred[i])
@@ -152,12 +167,21 @@ def main(argv: list[str] | None = None) -> None:
     for name, p in conds.items():
         res: dict[str, Any] = {
             "n_test": len(p["y"]),
-            "ci": bootstrap(p["y"], p["pred"], n=args.n_boot),
+            "ci": bootstrap(
+                p["y"],
+                p["pred"],
+                n=args.n_boot,
+                groups=None if groups is None else groups[p["index"]],
+            ),
         }
         if name != ref_name and np.array_equal(np.sort(p["index"]), ref["index"][order]):
             o = np.argsort(p["index"])
             res["paired_diff_vs_ref"] = bootstrap(
-                p["y"][o], p["pred"][o], ref["pred"][order], n=args.n_boot
+                p["y"][o],
+                p["pred"][o],
+                ref["pred"][order],
+                n=args.n_boot,
+                groups=None if groups is None else groups[p["index"][o]],
             )
         if groups is not None:
             res["twins"] = twin_split(p, groups)
@@ -166,7 +190,8 @@ def main(argv: list[str] | None = None) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "ablation.json").write_text(json.dumps(results, indent=2))
     lines = [
-        f"Reference: {ref_name}. 95% bootstrap intervals over pooled test images.",
+        f"Reference: {ref_name}. 95% bootstrap intervals over pooled test "
+        + ("near-duplicate groups." if groups is not None else "images."),
         "",
         "| condition | n test | macro-F1 | class-6 recall | Δ macro-F1 vs ref (paired) "
         "| share with twin in train | acc. with twin | acc. without |",
