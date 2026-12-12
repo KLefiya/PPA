@@ -53,6 +53,11 @@ python scripts/check_cpp_parity.py --binary cpp/build/sem_infer --images list.tx
     --model deploy/dinov2_f0.onnx --run runs/sem/dinov2_vits14_f0_weighted_ce_s0 --out runs/cpp_parity
 ```
 
+Without root (an HPC login node, say), a conda-forge environment works:
+`micromamba create -p ~/envs/cpp -c conda-forge libopencv cmake make gxx_linux-64 pkg-config`,
+then pass `-DOpenCV_DIR=~/envs/cpp/lib/cmake/opencv4` and put `~/envs/cpp/lib` and the ONNX
+Runtime `lib/` on `LD_LIBRARY_PATH`. The code builds against OpenCV 4 and 5.
+
 `sem_infer` prints the median and p95 latency per image (single thread by default,
 `--threads N` for more) for the classical pipeline and for the network separately.
 On the development container (CPU, one thread, random weights): classical about

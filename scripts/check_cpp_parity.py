@@ -82,7 +82,14 @@ def compare(
         cpp = np.array(
             [[float(r[k]) for k in r if k.startswith("p") and k[1:].isdigit()] for r in rows]
         )
-        sess = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+        opts = ort.SessionOptions()
+        # Explicit thread counts stop ORT pinning threads to every core of a
+        # shared node, which fails inside a CPU-limited batch job.
+        opts.intra_op_num_threads = 1
+        opts.inter_op_num_threads = 1
+        sess = ort.InferenceSession(
+            str(model), sess_options=opts, providers=["CPUExecutionProvider"]
+        )
         py_ort = sess.run(None, {sess.get_inputs()[0].name: prepared})[0]
         result["max_abs_diff_cpp_vs_python_ort"] = float(np.abs(cpp - py_ort).max())
         result["argmax_agreement_cpp_vs_python_ort"] = float(

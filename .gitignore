@@ -17,6 +17,7 @@ htmlcov/
 /data/
 /runs/
 /outputs/
+/deploy/
 *.pkl
 *.npz
 *.pt
