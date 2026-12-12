@@ -11,7 +11,9 @@ same at every level and for both methods. Detections are scored with the same ma
 box-size convention and border margin as template comparison.
 
 The detection threshold and minimum area are tuned for hit-F1 on the first
-``--tune`` training pairs (mild level), whose templates are kept out of the bank.
+``--tune`` training pairs at each level, whose templates are kept out of the bank.
+``--bank-levels mild strong`` adds a perturbed copy of every bank template per
+level, so the memory has seen stage noise, blur and gain drift.
 
 Usage:
     python scripts/run_patchcore.py --root data/raw/DeepPCB/PCBData --out runs/patchcore \
@@ -44,7 +46,7 @@ from reliable_adc.sem.reliability import auroc
 
 log = logging.getLogger("run_patchcore")
 MARGIN = 24  # as run_refcompare.py
-QUANTILES = (0.99, 0.995, 0.998, 0.999, 0.9995, 0.9999)
+QUANTILES = (0.95, 0.98, 0.99, 0.995, 0.998, 0.999, 0.9995, 0.9999, 0.99995)
 MIN_AREAS = (10, 20, 40, 80)
 
 
@@ -69,11 +71,28 @@ def in_region(boxes: np.ndarray, back: np.ndarray, shape: tuple[int, int]) -> np
     return central(warp_boxes(boxes, back), shape, MARGIN)
 
 
+def bank_images(pairs: list[deeppcb.Pair], levels: list[str], seed: int) -> np.ndarray:
+    """Training templates, plus one perturbed copy per level in ``levels``.
+
+    A memory of clean templates only has never seen stage noise, blur or gain drift,
+    so it flags them as anomalies. Perturbed copies (drawn with their own seeds, not
+    the test draws) let the memory cover the imaging conditions it will meet.
+    """
+    images = []
+    for p in pairs:
+        template = deeppcb.load_gray(p.template_path)
+        images.append(template)
+        for level in levels:
+            rng = np.random.default_rng([seed, int(p.sample_id), perturb.LEVELS.index(level), 1])
+            images.append(perturb.apply(template, perturb.sample_misalignment(rng, level), rng)[0])
+    return np.stack(images)
+
+
 def tune(
-    model: PatchCore, pairs: list[deeppcb.Pair], seed: int, batch: int
+    model: PatchCore, pairs: list[deeppcb.Pair], level: str, seed: int, batch: int
 ) -> tuple[float, int, list[dict[str, Any]]]:
-    """Threshold (a quantile of tuning-map values) and min area by hit-F1."""
-    data = [perturbed(p, "mild", seed) for p in pairs]
+    """Threshold (a quantile of tuning-map values) and min area by hit-F1 at ``level``."""
+    data = [perturbed(p, level, seed) for p in pairs]
     maps = model.score(np.stack([d[0] for d in data]), batch)
     values = np.quantile(maps[:, ::4, ::4], QUANTILES)
     table = []
@@ -98,14 +117,14 @@ def evaluate(
     model: PatchCore,
     pairs: list[deeppcb.Pair],
     levels: list[str],
-    threshold: float,
-    min_area: int,
+    settings: dict[str, tuple[float, int]],
     min_box: tuple[float, float] | None,
     seed: int,
     batch: int,
 ) -> list[dict[str, Any]]:
     entries = []
     for level in levels:
+        threshold, min_area = settings[level]
         results, seconds = [], []
         for i in range(0, len(pairs), batch):
             data = [perturbed(p, level, seed) for p in pairs[i : i + batch]]
@@ -120,6 +139,8 @@ def evaluate(
         entries.append(
             {
                 "level": level,
+                "threshold": threshold,
+                "min_area": min_area,
                 "metrics": summarise(results, len(deeppcb.CLASSES)),
                 "seconds_per_image": float(np.mean(seconds)),
             }
@@ -142,25 +163,26 @@ def image_auroc(model: PatchCore, pairs: list[deeppcb.Pair], batch: int) -> floa
 
     normal = peaks([p.template_path for p in pairs])
     defect = peaks([p.test_path for p in pairs])
-    y = np.r_[np.zeros(len(normal)), np.ones(len(defect))]
-    return auroc(np.r_[normal, defect], y)
+    return auroc(normal, defect)
 
 
 def summary_markdown(res: dict[str, Any]) -> str:
     lines = [
         f"PatchCore ({res['arch']}, bank {res['n_bank']} patches from {res['n_bank_images']} "
-        f"training templates); threshold {res['threshold']:.3f}, min area {res['min_area']} "
-        f"(tuned on {res['n_tune']} held-out training pairs). Image-level AUROC (defect test "
-        f"image vs unseen template, level none): {res['image_auroc']:.3f}.",
+        f"images: {res['n_templates']} training templates, perturbed copies at "
+        f"{res['bank_levels'] or 'no level'}). Threshold and min area tuned per level on "
+        f"{res['n_tune']} held-out training pairs. Image-level AUROC (unperturbed defect test "
+        f"image vs its unseen template): {res['image_auroc']:.3f}.",
         "",
-        "| level | recall (hit) | precision (hit) | false alarms / image | F1 (hit) "
-        "| F1 (IoU>0.33)* | AP (IoU>0.33)* | ms / image |",
-        "|---|---|---|---|---|---|---|---|",
+        "| level | threshold | min area | recall (hit) | precision (hit) | false alarms / image "
+        "| F1 (hit) | F1 (IoU>0.33)* | AP (IoU>0.33)* | ms / image |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for e in res["levels"]:
         m = e["metrics"]
         lines.append(
-            f"| {e['level']} | {m['recall_hit']:.3f} | {m['precision_hit']:.3f} "
+            f"| {e['level']} | {e['threshold']:.3f} | {e['min_area']} "
+            f"| {m['recall_hit']:.3f} | {m['precision_hit']:.3f} "
             f"| {m['false_alarms_per_image']:.2f} | {m['f1_hit']:.3f} | {m['f1_iou']:.3f} "
             f"| {m['ap_iou']:.3f} | {1000 * e['seconds_per_image']:.0f} |"
         )
@@ -192,6 +214,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--coreset", type=int, default=10000)
     ap.add_argument("--presample", type=int, default=200000)
     ap.add_argument("--tune", type=int, default=100)
+    ap.add_argument(
+        "--bank-levels",
+        nargs="*",
+        default=[],
+        choices=[lv for lv in perturb.LEVELS if lv != "none"],
+        help="add a perturbed copy of each bank template per level",
+    )
     ap.add_argument("--limit", type=int, default=None, help="use only the first N test pairs")
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--device", default="cpu")
@@ -205,28 +234,34 @@ def main(argv: list[str] | None = None) -> None:
     embedder = PatchEmbedder(args.arch, not args.no_pretrained, args.dim, args.seed)
     model = PatchCore(embedder, args.device)
     t0 = time.perf_counter()
+    bank = bank_images(bank_pairs, args.bank_levels, args.seed)
     model.fit(
-        np.stack([deeppcb.load_gray(p.template_path) for p in bank_pairs]),
+        bank,
         args.coreset,
         args.presample,
         args.batch,
         args.seed,
     )
     fit_s = time.perf_counter() - t0
-    log.info("bank: %d patches from %d templates (%.0f s)", model.n_bank, len(bank_pairs), fit_s)
-    threshold, min_area, table = tune(model, tune_pairs, args.seed, args.batch)
-    log.info("tuned threshold %.4f, min area %d", threshold, min_area)
+    log.info("bank: %d patches from %d images (%.0f s)", model.n_bank, len(bank), fit_s)
+    # Calibrated per level, as a tool would be for its imaging recipe: one threshold
+    # for all levels sits too high for clean images and too low for noisy ones.
+    settings, tuning = {}, {}
+    for level in args.levels:
+        t, a, table = tune(model, tune_pairs, level, args.seed, args.batch)
+        settings[level], tuning[level] = (t, a), table
+        log.info("%s: threshold %.4f, min area %d", level, t, a)
     min_box = deeppcb.median_box_size(train)
-    levels = evaluate(model, test, args.levels, threshold, min_area, min_box, args.seed, args.batch)
+    levels = evaluate(model, test, args.levels, settings, min_box, args.seed, args.batch)
     res: dict[str, Any] = {
         "arch": args.arch,
         "n_bank": model.n_bank,
-        "n_bank_images": len(bank_pairs),
+        "n_bank_images": len(bank),
+        "n_templates": len(bank_pairs),
+        "bank_levels": args.bank_levels,
         "n_tune": len(tune_pairs),
         "fit_seconds": fit_s,
-        "threshold": threshold,
-        "min_area": min_area,
-        "tuning": table,
+        "tuning": tuning,
         "image_auroc": image_auroc(model, test, args.batch),
         "levels": levels,
     }

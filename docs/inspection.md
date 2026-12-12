@@ -103,9 +103,9 @@ CVPR 2022):
    box scored by its peak anomaly.
 
 `scripts/run_patchcore.py` (job `patchcore.sh`) builds the bank from the
-**templates of the training pairs** only. Threshold (one of six quantiles of the
+**templates of the training pairs** only. Threshold (one of nine quantiles of the
 tuning maps) and minimum area are chosen by hit-F1 on the first 100 training pairs
-at the mild level, and those pairs' templates are kept out of the bank: a tuning
+**at each level**, and those pairs' templates are kept out of the bank: a tuning
 image whose own template sits in the memory would look more normal than any test
 image. Test images get exactly the same perturbations as in `run_refcompare.py`
 (same seeds). Nothing is registered: the ground-truth boxes are moved into the
@@ -113,3 +113,15 @@ perturbed image's coordinates with the known transform instead. Matching, the
 box-size convention and the border margin are the ones above, so the two tables can
 be read side by side. The report adds an image-level AUROC (defect test images vs
 their never-seen templates, by peak anomaly).
+
+The first run used one threshold, tuned at the mild level, for every level. Recall
+then *rose* with misalignment (wide ResNet: 0.03, 0.27, 0.40) while false alarms
+went from 0.2 to 12 per image. A reference-free detector cannot be helped by
+misalignment. A memory of clean templates has never seen stage noise, blur or gain
+drift, so its anomaly scores rise for the whole image: one threshold sits too high
+for clean images and too low for noisy ones, and most "hits" at strong were chance
+overlaps with a flood of detections. Two changes follow. The threshold is now
+calibrated per level, as a tool is calibrated for its imaging recipe. With
+`--bank-levels mild strong`, the bank also holds a perturbed copy of each template
+per level (own seeds, not the test draws), so normal imaging variation is part of
+"normal". The job runs both banks.

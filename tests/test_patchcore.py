@@ -101,16 +101,35 @@ def test_run_patchcore_script(tmp_path):
         ]
     )
     res = json.loads((out / "results.json").read_text())
-    assert res["n_bank_images"] == 2 and res["n_tune"] == 2 and res["n_bank"] == 200
+    assert res["n_bank_images"] == res["n_templates"] == 2 and res["n_tune"] == 2
+    assert res["n_bank"] == 200 and set(res["tuning"]) == {"none", "strong"}
     assert [e["level"] for e in res["levels"]] == ["none", "strong"]
     for e in res["levels"]:
         assert e["metrics"]["n_images"] == 2 and 0 <= e["metrics"]["recall_hit"] <= 1
     assert 0 <= res["image_auroc"] <= 1
     assert "| strong |" in (out / "summary.md").read_text()
-    # the image-level AUROC uses unperturbed images whatever levels are run
-    out2 = tmp_path / "out2"
-    mod.main(mod_args(root, out2))
-    assert json.loads((out2 / "results.json").read_text())["image_auroc"] == res["image_auroc"]
+    # a bank with perturbed copies holds one extra image per template and level
+    out3 = tmp_path / "out3"
+    mod.main([*mod_args(root, out3), "--bank-levels", "mild", "strong"])
+    res3 = json.loads((out3 / "results.json").read_text())
+    assert res3["n_templates"] == 2 and res3["n_bank_images"] == 6
+
+
+def test_image_auroc_ranks_defect_images_above_templates(tmp_path):
+    from reliable_adc.inspection import deeppcb
+
+    root = tmp_path / "PCBData"
+    write_fake_deeppcb(root, n=3)
+    spec = importlib.util.spec_from_file_location("rp2", Path("scripts/run_patchcore.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    pairs = deeppcb.read_list(root, "test.txt")
+    torch.manual_seed(0)
+    model = PatchCore(PatchEmbedder("resnet18", pretrained=False, dim=64))
+    # the memory holds these very templates, so every defect image scores higher
+    model.fit(np.stack([deeppcb.load_gray(p.template_path) for p in pairs]), 10**6, 10**7)
+    assert mod.image_auroc(model, pairs, batch=2) == 1.0
 
 
 def mod_args(root: Path, out: Path) -> list[str]:
