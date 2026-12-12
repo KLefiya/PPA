@@ -43,6 +43,16 @@ def test_prepare_ablation_flags(tmp_path):
     cropped = np.load(tmp_path / "main" / "carinthia_64.npz")["x"]
     assert raw.shape == cropped.shape and not np.array_equal(raw, cropped)
     assert rep["nocrop"]["border_audit"]["auc_class6_vs_rest_raw"] > 0.95
+    # the crop ablation keeps the main groups and folds, so only the crop differs
+    main_c = np.load(tmp_path / "main" / "carinthia_64.npz")
+    nocrop_c = np.load(tmp_path / "nocrop" / "carinthia_64.npz")
+    assert np.array_equal(main_c["group"], nocrop_c["group"])
+    assert np.array_equal(main_c["dhash"], nocrop_c["dhash"])
+    fm, fn = (np.load(tmp_path / d / "carinthia_folds.npz") for d in ("main", "nocrop"))
+    assert all(np.array_equal(fm[k], fn[k]) for k in fm.files)
+    # and the sweep at the prepare radius reproduces the stored groups
+    rows = _script("dup_radius_sweep").sweep(main_c["dhash"], main_c["label"], [8])
+    assert rows[0]["largest_group"] == np.bincount(main_c["group"]).max()
 
 
 def test_radius_sweep_reports_monotone_groups():
@@ -52,7 +62,10 @@ def test_radius_sweep_reports_monotone_groups():
         [base, (base.astype(int) + rng.integers(-3, 4, base.shape)).clip(0, 255).astype(np.uint8)]
     )
     labels = np.r_[np.arange(5), np.arange(5)]
-    rows = _script("dup_radius_sweep").sweep(images, labels, [0, 8, 256])
+    from reliable_adc.sem.near_duplicates import dhash
+
+    bits = np.stack([dhash(im, 16) for im in images])
+    rows = _script("dup_radius_sweep").sweep(bits, labels, [0, 8, 256])
     assert [r["largest_group"] for r in rows] == sorted(r["largest_group"] for r in rows)
     assert rows[-1]["largest_group"] == 10 and rows[-1]["mixed_label_groups"] == 1
     assert rows[1]["mixed_label_groups"] == 0

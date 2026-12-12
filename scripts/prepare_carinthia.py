@@ -33,7 +33,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from reliable_adc.sem import carinthia
-from reliable_adc.sem.near_duplicates import group_near_duplicates
+from reliable_adc.sem.near_duplicates import dhash, groups_from_bits
 from reliable_adc.sem.splits import NOVEL_LABELS, check_disjoint, fingerprint, make_folds
 
 log = logging.getLogger("prepare_carinthia")
@@ -44,6 +44,9 @@ def _load(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
     raw = carinthia.load_image(rec.image_path, crop=0)
     image = carinthia.crop_border(raw, crop)
+    # near-duplicates are always found on the standard crop, so an ablation that
+    # changes the crop keeps the same groups and the same folds
+    for_hash = carinthia.crop_border(raw)
     resized = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
     feats_raw = carinthia.border_features(raw)
     feats_cropped = carinthia.border_features(image)
@@ -51,7 +54,7 @@ def _load(
     if rec.mask_path is not None:
         m = carinthia.load_mask(rec.mask_path, crop)
         mask = cv2.resize(m, (size, size), interpolation=cv2.INTER_NEAREST)
-    return resized, np.stack([feats_raw, feats_cropped]), image, mask
+    return resized, np.stack([feats_raw, feats_cropped]), for_hash, mask
 
 
 def border_audit(features: np.ndarray, labels: np.ndarray, seed: int = 0) -> dict[str, float]:
@@ -94,9 +97,8 @@ def main(argv: list[str] | None = None) -> None:
     labels = np.array([r.label for r in records])
     names = [r.name for r in records]
     has_masks = all(t[3] is not None for t in loaded)
-    groups = group_near_duplicates(
-        [t[2] for t in loaded], radius=args.dup_radius, hash_size=args.hash_size
-    )
+    bits = np.stack([dhash(t[2], args.hash_size) for t in loaded])
+    groups = groups_from_bits(bits, args.dup_radius)
     if np.bincount(groups).max() > max(5, 0.01 * len(groups)):
         log.warning(
             "largest near-duplicate group holds %d images: the hash is probably merging "
@@ -105,7 +107,13 @@ def main(argv: list[str] | None = None) -> None:
         )
 
     args.out.mkdir(parents=True, exist_ok=True)
-    arrays: dict[str, Any] = {"x": x, "label": labels, "name": np.array(names), "group": groups}
+    arrays: dict[str, Any] = {
+        "x": x,
+        "label": labels,
+        "name": np.array(names),
+        "group": groups,
+        "dhash": bits,  # for scripts/dup_radius_sweep.py
+    }
     report: dict[str, Any] = {
         "n_images": len(records),
         "size": args.size,

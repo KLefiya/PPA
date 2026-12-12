@@ -1,6 +1,6 @@
 #!/bin/bash
 # CPU job: ablation caches for A+ round 2 (never used for the main results), plus
-# the near-duplicate radius sweep on the main cache.
+# the near-duplicate radius sweep.
 #   ablation_nocrop: the border strip that leaks class 6 is kept (--crop 0)
 #   ablation_random: folds ignore near-duplicate groups (--split random)
 #   sbatch jobs/myriad/prepare_ablation.sh
@@ -21,4 +21,6 @@ python scripts/prepare_carinthia.py --data "$RAW" --out data/processed/ablation_
   --size 256 --crop 0 --n-jobs "$SLURM_CPUS_PER_TASK"
 python scripts/prepare_carinthia.py --data "$RAW" --out data/processed/ablation_random \
   --size 256 --split random --n-jobs "$SLURM_CPUS_PER_TASK"
-python scripts/dup_radius_sweep.py --data data/processed/carinthia_256.npz --out runs/dup_radius_sweep
+# the ablation caches store the dHash bits (same standard-crop hashes as the main cache)
+python scripts/dup_radius_sweep.py --data data/processed/ablation_random/carinthia_256.npz \
+  --out runs/dup_radius_sweep

@@ -1,10 +1,12 @@
 """How the near-duplicate groups change with the dHash radius (CPU, seconds).
 
 The default radius (8 of 256 bits) gave one group of 206 images, which may be
-chaining unrelated images. This recomputes the groups at several radii on the
-prepared cache and reports, per radius: groups with more than one image, images in
-them, the largest group, its diameter in bits (largest pairwise distance inside it:
-far above the radius means a chain, not a cluster) and groups mixing labels.
+chaining unrelated images. This regroups the dHash bits that the prepare script
+stored (computed on the full-resolution cropped images, so radius 8 reproduces the
+main groups exactly) at several radii, and reports, per radius: groups with more
+than one image, images in them, the largest group, its diameter in bits (largest
+pairwise distance inside it: far above the radius means a chain, not a cluster)
+and groups mixing labels.
 
 Usage:
     python scripts/dup_radius_sweep.py --data data/processed/carinthia_256.npz \
@@ -20,18 +22,14 @@ from typing import Any
 
 import numpy as np
 
-from reliable_adc.sem.data import load_arrays
-from reliable_adc.sem.near_duplicates import dhash, group_near_duplicates, hamming_matrix
+from reliable_adc.sem.near_duplicates import groups_from_bits, hamming_matrix
 
 
-def sweep(
-    images: np.ndarray, labels: np.ndarray, radii: list[int], hash_size: int = 16
-) -> list[dict[str, Any]]:
-    bits = np.stack([dhash(im, hash_size) for im in images])
+def sweep(bits: np.ndarray, labels: np.ndarray, radii: list[int]) -> list[dict[str, Any]]:
     dist = hamming_matrix(bits)
     rows = []
     for r in radii:
-        groups = group_near_duplicates(list(images), radius=r, hash_size=hash_size)
+        groups = groups_from_bits(bits, r)
         sizes = np.bincount(groups)
         multi = np.flatnonzero(sizes > 1)
         big = int(sizes.argmax())
@@ -56,8 +54,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--radii", type=int, nargs="+", default=[0, 2, 4, 6, 8, 10, 12])
     args = ap.parse_args(argv)
-    arrays = load_arrays(args.data)
-    rows = sweep(arrays.x, arrays.label, args.radii)
+    with np.load(args.data) as z:
+        if "dhash" not in z.files:
+            raise SystemExit(f"{args.data} has no dhash bits; re-run prepare_carinthia.py")
+        bits, labels = z["dhash"], z["label"]
+    rows = sweep(bits, labels, args.radii)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "sweep.json").write_text(json.dumps(rows, indent=2))
     keys = list(rows[0])

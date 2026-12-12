@@ -231,8 +231,10 @@ split, this gap is the leak. ResNet-50 and the scratch ResNet-18 are compared ag
 the main runs in the same table, which puts a confidence interval on the model
 ranking.
 
-`scripts/dup_radius_sweep.py` recomputes the near-duplicate groups at dHash radii 0
-to 12 on the main cache. For each radius it reports the largest group and that
+Near-duplicate groups are always computed on the standard 4 px crop, so `no_crop`
+keeps the main groups and folds and changes only the pixels the model sees. The
+prepare script stores the dHash bits, and `scripts/dup_radius_sweep.py` regroups
+those exact bits at radii 0 to 12 (radius 8 reproduces the main groups). For each radius it reports the largest group and that
 group's diameter in bits: a diameter well above the radius means the group is a
 chain, not a cluster. This tests whether the 206-image group at radius 8 is
 over-merged.
