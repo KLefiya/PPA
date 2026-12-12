@@ -16,7 +16,11 @@ cd "$SLURM_SUBMIT_DIR"
 source jobs/myriad/env.sh
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
+# clean bank (training templates only) and a bank that has also seen perturbed copies
 for arch in wide_resnet50_2 resnet18; do
   python scripts/run_patchcore.py --root data/raw/DeepPCB/PCBData --list test.txt \
     --arch "$arch" --tune 100 --device cuda --out "runs/patchcore/$arch"
+  python scripts/run_patchcore.py --root data/raw/DeepPCB/PCBData --list test.txt \
+    --arch "$arch" --tune 100 --device cuda --bank-levels mild strong \
+    --out "runs/patchcore/${arch}_augbank"
 done
