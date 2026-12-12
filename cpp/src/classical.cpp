@@ -1,7 +1,9 @@
 #include "sem/classical.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/photo.hpp>
 
@@ -53,9 +55,24 @@ Region describe(const cv::Mat& gray, const cv::Mat& mask) {
   r.meanOutside = cv::mean(gray, mask == 0)[0];
   if (r.area == 0) return r;
   r.found = true;
-  r.box = cv::boundingRect(mask);
-  const cv::Moments m = cv::moments(mask, true);
-  r.centroid = {m.m10 / m.m00, m.m01 / m.m00};
+  // findNonZero is in core in both OpenCV 4 and 5 (boundingRect and moments
+  // left imgproc in 5), and for a binary mask these equal boundingRect and the
+  // first-order moments.
+  std::vector<cv::Point> pts;
+  cv::findNonZero(mask, pts);
+  int x0 = pts[0].x, x1 = pts[0].x, y0 = pts[0].y, y1 = pts[0].y;
+  double sx = 0.0, sy = 0.0;
+  for (const cv::Point& p : pts) {
+    x0 = std::min(x0, p.x);
+    x1 = std::max(x1, p.x);
+    y0 = std::min(y0, p.y);
+    y1 = std::max(y1, p.y);
+    sx += p.x;
+    sy += p.y;
+  }
+  r.box = cv::Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  const double n = static_cast<double>(pts.size());
+  r.centroid = {sx / n, sy / n};
   r.meanInside = cv::mean(gray, mask)[0];
   return r;
 }
