@@ -85,6 +85,11 @@ the run's own test fold:
   1.4% risk at a 1% target with its own threshold): the stem sees the raw pixel
   range and the head writes the logits the confidence threshold reads, and a few
   outlier activations otherwise stretch the int8 grid.
+  Percentile calibration keeps activation histograms for every tensor: the job
+  peaked at 37 GB (it requests 64 GB). On the fold-0 models (job 616310) it brings
+  ResNet-50 back to FP32 (macro-F1 0.975, 100% argmax agreement, 0.33% risk at the
+  1% target) at 3.9x smaller; for ResNet-18 it is 0.928 vs 0.931. It does not help
+  DINOv2, where dynamic INT8 stays the best variant (3.7x smaller, ~1.9x faster).
 
 Only Conv, MatMul and Gemm are quantized; resize, normalisation, temperature and
 softmax stay in float. The report gives accuracy, macro-F1, ECE, agreement with
