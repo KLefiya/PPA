@@ -10,6 +10,9 @@ image (480x480 JPEG)
   -> NLM denoise, background flatten, Otsu, morphology,
      central component -> mask, area, box, centroid, contrast    cpp/src/classical.cpp
   -> ONNX Runtime: uint8 [N,256,256] -> calibrated probabilities  cpp/src/classifier.cpp
+                                       (+ embeddings [N,D])
+  -> novelty gate (kNN to training embeddings), then the
+     confidence threshold -> route: novel / auto / review        cpp/src/gate.cpp
 ```
 
 ## One definition of preprocessing
@@ -122,3 +125,34 @@ the denoising step alone takes about 50, 17, 7, 0.7 and 0.2 ms for `nlm`,
 
 `sem_infer --preset NAME` selects a preset; `--batch N` also times the network on
 batches of N images and prints images per second.
+
+## Novelty gate in the runtime
+
+The reliability layer showed that confidence alone auto-labels most images of a
+defect type the model never saw, while a kNN distance in the model's own embedding
+space separates them (AUROC 0.98-0.99), and that a gate in front of the threshold
+cuts the novel leak to 0-4% for 6-9 points of coverage (leave-one-class-out). The
+runtime now applies the same policy per image:
+
+1. `novel` if the cosine distance to the k-th (10th) nearest training embedding is
+   above the cut-off;
+2. `auto` if the top calibrated probability reaches the threshold;
+3. `review` otherwise.
+
+`export_sem_onnx.py` adds a second output, `features` (the penultimate embedding),
+to the graph (`--no-features` leaves it out). `scripts/build_sem_gate.py` runs the
+exported model over the fold, stores every training embedding (L2-normalised) as
+the bank, sets the cut-off to keep 95% of closed-set validation images and fits the
+confidence threshold for the risk target on the validation images the gate passes,
+exactly as `reliable_adc.sem.novelty.gated_routing` evaluates it. Everything comes
+from the ONNX model, so an INT8 copy gets its own gate the same way. The gate file
+is a fixed little-endian header plus the float32 bank (`reliable_adc.sem.gate`),
+so C++ reads it without another library; the report next to it gives auto share,
+risk and novel leak on the test fold and the held-out classes, with and without
+the gate.
+
+`sem_infer --gate model.gate` adds `novelty` and `route` columns; the timed
+classifier step then includes the gate (a brute-force scan of a few thousand
+embeddings, small next to the network). The parity check compares novelty scores
+and routes with the Python gate on Python ONNX Runtime outputs, in CI with a
+random-weight model and on Myriad with the real ones (`jobs/myriad/sem_gate.sh`).

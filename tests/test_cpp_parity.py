@@ -137,3 +137,57 @@ def test_cpp_rejects_a_missing_or_empty_image_list(tmp_path, content):
     )
     assert proc.returncode != 0
     assert out.read_text() == "previous results\n", "existing results must not be truncated"
+
+
+def test_cpp_gate_matches_python(tmp_path):
+    import subprocess
+
+    from reliable_adc.sem.gate import Gate, onnx_outputs
+
+    images = _images(tmp_path, 8)
+    torch.manual_seed(0)
+    net = build_sem_model({"arch": "resnet18", "pretrained": False}, 4, 64)
+    model = export_onnx(DeployModel(net, 64, 1.3, with_features=True), tmp_path / "model.onnx")
+    rng = np.random.default_rng(2)
+    bank_x = np.stack(
+        [cv2.resize(fake_sem(c, rng, size=480)[0], (256, 256)) for c in [1, 3, 4, 6] * 5]
+    )
+    _, bank_f = onnx_outputs(model, bank_x, threads=1)
+    mod = _parity_module()
+    query = np.stack([mod.python_prepare(p) for p in images.read_text().split()])
+    p_q, f_q = onnx_outputs(model, query, threads=1)
+    # cut-off and threshold at the medians, so all three routes can occur
+    probe = Gate(bank_f / np.linalg.norm(bank_f, axis=1, keepdims=True), 3, 0.0, 0.0)
+    gate = Gate(probe.bank, 3, float(np.median(probe.scores(f_q))), float(np.median(p_q.max(1))))
+    path = gate.save(tmp_path / "model.gate")
+
+    res = mod.compare(Path(BINARY), images, model, None, repeat=1, gate=path)  # type: ignore[arg-type]
+    assert res["max_abs_diff_novelty"] < 1e-5
+    assert res["route_agreement"] == 1.0
+    assert res["routes_cpp"]["novel"] > 0 and sum(res["routes_cpp"].values()) == 8
+
+    plain = export_onnx(DeployModel(net, 64, 1.3), tmp_path / "plain.onnx")
+    proc = subprocess.run(
+        [
+            str(BINARY),
+            "--images",
+            str(images),
+            "--out",
+            str(tmp_path / "o.csv"),
+            "--model",
+            str(plain),
+            "--gate",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0 and "exported with features" in proc.stderr
+
+
+def _parity_module():
+    spec = importlib.util.spec_from_file_location("parity3", ROOT / "scripts/check_cpp_parity.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

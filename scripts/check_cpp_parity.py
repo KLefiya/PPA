@@ -3,11 +3,13 @@
 Usage:
     python scripts/check_cpp_parity.py --binary cpp/build/sem_infer --images list.txt \
         --model deploy/model.onnx [--run runs/sem/<run>] --out runs/cpp_parity \
-        [--preset nlm_s11] [--batch 16]
+        [--preset nlm_s11] [--batch 16] [--gate deploy/model.gate]
 
 Checks, per image: the classical mask (IoU between the C++ and Python masks) and,
 with ``--model``, the class probabilities from C++ ONNX Runtime against Python ONNX
 Runtime and, with ``--run``, against the PyTorch model itself (the reference).
+With ``--gate``, also the novelty score and route against the Python gate applied
+to Python ONNX Runtime outputs.
 Writes ``parity.json`` with the worst cases and the C++ latency it printed.
 """
 
@@ -43,6 +45,7 @@ def run_binary(
     work: Path,
     preset: str = "nlm",
     batch: int = 1,
+    gate: Path | None = None,
 ) -> tuple[list[dict[str, str]], str]:
     masks = work / "masks"
     masks.mkdir(parents=True, exist_ok=True)
@@ -64,6 +67,8 @@ def run_binary(
     ]
     if model is not None:
         cmd += ["--model", str(model)]
+    if gate is not None:
+        cmd += ["--gate", str(gate)]
     proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
     with out.open() as f:
         return list(csv.DictReader(f)), proc.stdout
@@ -77,11 +82,12 @@ def compare(
     repeat: int = 3,
     preset: str = "nlm",
     batch: int = 1,
+    gate: Path | None = None,
 ) -> dict[str, Any]:
     paths = [p for p in images.read_text().splitlines() if p.strip()]
     cfg = PRESETS[preset]
     with tempfile.TemporaryDirectory() as tmp:
-        rows, stdout = run_binary(binary, images, model, repeat, Path(tmp), preset, batch)
+        rows, stdout = run_binary(binary, images, model, repeat, Path(tmp), preset, batch, gate)
         prepared = np.stack([python_prepare(p) for p in paths])
         ious = []
         for i, img in enumerate(prepared):
@@ -109,11 +115,21 @@ def compare(
         sess = ort.InferenceSession(
             str(model), sess_options=opts, providers=["CPUExecutionProvider"]
         )
-        py_ort = sess.run(None, {sess.get_inputs()[0].name: prepared})[0]
+        py_out = sess.run(None, {sess.get_inputs()[0].name: prepared})
+        py_ort = py_out[0]
         result["max_abs_diff_cpp_vs_python_ort"] = float(np.abs(cpp - py_ort).max())
         result["argmax_agreement_cpp_vs_python_ort"] = float(
             (cpp.argmax(1) == py_ort.argmax(1)).mean()
         )
+        if gate is not None:
+            from reliable_adc.sem.gate import ROUTES, Gate
+
+            g = Gate.load(gate)
+            cpp_score = np.array([float(r["novelty"]) for r in rows])
+            cpp_route = np.array([ROUTES.index(r["route"]) for r in rows])
+            result["max_abs_diff_novelty"] = float(np.abs(cpp_score - g.scores(py_out[1])).max())
+            result["route_agreement"] = float((cpp_route == g.route(py_ort, py_out[1])).mean())
+            result["routes_cpp"] = {n: int((cpp_route == i).sum()) for i, n in enumerate(ROUTES)}
         if run is not None:
             import torch
 
@@ -129,9 +145,10 @@ def compare(
             )
             net.load_state_dict(torch.load(run / "best.pt", map_location="cpu", weights_only=True))
             with torch.no_grad():
-                ref = DeployModel(net, meta["image_size"], meta["temperature"])(
+                out = DeployModel(net, meta["image_size"], meta["temperature"])(
                     torch.from_numpy(prepared)
-                ).numpy()
+                )
+            ref = out.numpy() if isinstance(out, torch.Tensor) else out[0].numpy()
             result["max_abs_diff_cpp_vs_pytorch"] = float(np.abs(cpp - ref).max())
             result["argmax_agreement_cpp_vs_pytorch"] = float(
                 (cpp.argmax(1) == ref.argmax(1)).mean()
@@ -148,10 +165,18 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--repeat", type=int, default=20)
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nlm")
     ap.add_argument("--batch", type=int, default=1, help="also time ONNX on batches of N")
+    ap.add_argument("--gate", type=Path, default=None, help="gate file (needs --model)")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
     result = compare(
-        args.binary, args.images, args.model, args.run, args.repeat, args.preset, args.batch
+        args.binary,
+        args.images,
+        args.model,
+        args.run,
+        args.repeat,
+        args.preset,
+        args.batch,
+        args.gate,
     )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "parity.json").write_text(json.dumps(result, indent=2))

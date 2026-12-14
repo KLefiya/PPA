@@ -148,6 +148,15 @@ python -c "from reliable_adc.inspection.patchcore import PatchEmbedder as P; P('
 sbatch jobs/myriad/patchcore.sh          # -> runs/patchcore/<arch>/summary.md
 ```
 
+## 13. A+ round 3: novelty gate in the C++ runtime (CPU)
+
+Build `cpp/` first (see `docs/deploy.md`; the conda-forge OpenCV and ONNX Runtime
+`lib/` must be on `LD_LIBRARY_PATH`), then:
+
+```bash
+SEM_INFER_BIN=cpp/build/sem_infer sbatch jobs/myriad/sem_gate.sh  # -> runs/sem_gate/
+```
+
 ## Notes
 
 - **Environment:** following UCL's *Installing Software* guide, the venv is built on

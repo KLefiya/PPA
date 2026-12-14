@@ -2,6 +2,7 @@
 //
 //   sem_infer --images list.txt --out results.csv [--model model.onnx] [--threads 1]
 //             [--repeat 20] [--mask-dir masks/] [--preset nlm] [--batch 1]
+//             [--gate model.gate]
 //
 // list.txt holds one image path per line (raw 480x480 Carinthia files). For each image
 // the CSV row has the classical region (found, area, box, centroid, contrast) and, with
@@ -11,6 +12,8 @@
 // --preset picks the denoising settings (sem::preset; same names as Python).
 // --batch N > 1 also times the classifier on batches of N images and prints the
 // throughput, as a line-side tool would run it.
+// --gate (with --model) adds the novelty score and the route (auto / review /
+// novel) per image, from a gate file built by scripts/build_sem_gate.py.
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -24,12 +27,13 @@
 
 #include "sem/classical.hpp"
 #include "sem/classifier.hpp"
+#include "sem/gate.hpp"
 #include "sem/preprocess.hpp"
 
 namespace {
 
 struct Args {
-  std::string images, out, model, maskDir, preset = "nlm";
+  std::string images, out, model, maskDir, gate, preset = "nlm";
   int threads = 1;
   int repeat = 1;
   int batch = 1;
@@ -47,9 +51,11 @@ Args parse(int argc, char** argv) {
     else if (k == "--mask-dir") a.maskDir = v;
     else if (k == "--preset") a.preset = v;
     else if (k == "--batch") a.batch = std::max(1, std::stoi(v));
+    else if (k == "--gate") a.gate = v;
     else throw std::runtime_error("unknown option " + k);
   }
   if (a.images.empty() || a.out.empty()) throw std::runtime_error("--images and --out are required");
+  if (!a.gate.empty() && a.model.empty()) throw std::runtime_error("--gate needs --model");
   return a;
 }
 
@@ -85,6 +91,11 @@ int main(int argc, char** argv) {
     const sem::ClassicalConfig cfg = sem::preset(args.preset);
     std::unique_ptr<sem::Classifier> clf;
     if (!args.model.empty()) clf = std::make_unique<sem::Classifier>(args.model, args.threads);
+    std::unique_ptr<sem::Gate> gate;
+    if (!args.gate.empty()) {
+      gate = std::make_unique<sem::Gate>(args.gate);
+      if (!clf->hasFeatures()) throw std::runtime_error("--gate needs a model exported with features");
+    }
 
     std::ofstream out(args.out);
     if (!out) throw std::runtime_error("cannot open " + args.out + " for writing");
@@ -92,6 +103,7 @@ int main(int argc, char** argv) {
     if (clf)
       for (int k = 0; k < clf->numClasses(); ++k) out << ",p" << k;
     if (clf) out << ",pred";
+    if (gate) out << ",novelty,route";
     out << "\n" << std::setprecision(8);
 
     std::vector<double> segMs, clfMs;
@@ -118,15 +130,19 @@ int main(int argc, char** argv) {
           << reg.box.width << "," << reg.box.height << "," << reg.centroid.x << "," << reg.centroid.y << ","
           << reg.meanInside << "," << reg.meanOutside;
       if (clf) {
-        std::vector<std::vector<float>> p;
+        sem::Outputs o;
         for (int r = 0; r <= args.repeat; ++r) {
           const auto t0 = clock::now();
-          p = clf->predict({img});
+          o = clf->run({img}, gate != nullptr);
+          if (gate) gate->route(o.proba[0], o.features[0]);  // timed with the model
           const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
           if (r > 0) clfMs.push_back(ms);
         }
-        for (float v : p[0]) out << "," << v;
-        out << "," << (std::max_element(p[0].begin(), p[0].end()) - p[0].begin());
+        const std::vector<float>& p = o.proba[0];
+        for (float v : p) out << "," << v;
+        out << "," << (std::max_element(p.begin(), p.end()) - p.begin());
+        if (gate)
+          out << "," << gate->score(o.features[0]) << "," << sem::routeName(gate->route(p, o.features[0]));
       }
       out << "\n";
       if (!out) throw std::runtime_error("failed while writing " + args.out);
@@ -137,7 +153,8 @@ int main(int argc, char** argv) {
     if (!segMs.empty())
       std::cout << "classical ms median " << percentile(segMs, 0.5) << " p95 " << percentile(segMs, 0.95) << "\n";
     if (!clfMs.empty())
-      std::cout << "onnx ms median " << percentile(clfMs, 0.5) << " p95 " << percentile(clfMs, 0.95) << "\n";
+      std::cout << (gate ? "onnx+gate" : "onnx") << " ms median " << percentile(clfMs, 0.5) << " p95 "
+                << percentile(clfMs, 0.95) << "\n";
     if (clf && args.batch > 1) {
       // fill one batch by cycling through the images, then time whole batches
       std::vector<cv::Mat> batch;
