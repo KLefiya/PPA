@@ -76,6 +76,12 @@ the run's own test fold:
   recipe.
 - **static**: QDQ, per-channel int8 weights, activation ranges calibrated on 256 of
   the run's *training* images.
+- **static_safe**: static, with the stem convolution and the logit layer left in
+  float and activation ranges set at the 99.999th percentile instead of min/max.
+  Added after plain static broke ResNet-50 (macro-F1 0.975 to 0.885, ECE 0.081,
+  1.4% risk at a 1% target with its own threshold): the stem sees the raw pixel
+  range and the head writes the logits the confidence threshold reads, and a few
+  outlier activations otherwise stretch the int8 grid.
 
 Only Conv, MatMul and Gemm are quantized; resize, normalisation, temperature and
 softmax stay in float. The report gives accuracy, macro-F1, ECE, agreement with
