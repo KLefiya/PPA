@@ -7,17 +7,13 @@ longer hold (M2 on the official split). Two practical responses:
   black-box shift detection (BBSD, Rabanser et al., 2019), with a two-sample
   Kolmogorov-Smirnov test on each softmax dimension and a Bonferroni correction.
 - **Recalibrate** on a small random sample of the new data that has been
-  reviewed: refit selective thresholds and conformal sets on those labels only.
-  The labelled sample is exchangeable with the rest of the new data, so the
-  guarantees come back; the question is how many labels make them useful.
-  A fab usually reviews whole lots rather than scattered wafers. Sampling by lot
-  keeps exchangeability at the level of lots (new lots from the same process),
-  but wafers in a lot are alike, so the same number of labels carries less
-  information.
+  reviewed: refit selective thresholds and conformal sets. These are empirical
+  held-out results. Lot dependence can persist even with individual sampling.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -92,6 +88,8 @@ def few_label_recalibration(
     and the 90th percentile over repeats, because a fab cares about the bad draws
     as much as the average.
     """
+    if repeats < 1 or n_labels < 1:
+        raise ValueError("need positive labels and repeats")
     rng = np.random.default_rng(seed)
     n = len(y)
     if n_labels >= n:
@@ -125,7 +123,9 @@ def few_label_recalibration(
             )
             res = evaluate_threshold(conf[rest], correct[rest], thr)
             row[f"{name}_cov"] = res["coverage"]
-            row[f"{name}_risk"] = res["risk"] if res["n_accepted"] else 0.0
+            row[f"{name}_risk"] = res["risk"]
+            row[f"{name}_accepted"] = res["n_accepted"]
+            row[f"{name}_errors"] = res["n_errors"]
         for alpha in alphas:
             q = calibrate(proba[lab], y[lab], alpha)
             sets = predict_sets(proba[rest], q)
@@ -149,10 +149,24 @@ def few_label_recalibration(
     }
     for key in keys:
         values = np.array([row[key] for row in rows], dtype=float)
-        out[f"{key}_mean"] = float(np.nanmean(values))
-        out[f"{key}_p90"] = float(np.nanpercentile(values, 90))
-    # share of draws whose realised risk broke the target (what delta controls)
+        valid = values[np.isfinite(values)]
+        out[f"{key}_mean"] = float(valid.mean()) if valid.size else float("nan")
+        out[f"{key}_p90"] = float(np.percentile(valid, 90)) if valid.size else float("nan")
+    # A finite holdout exceedance is not a test of the population guarantee.
+    limit = Fraction(str(target_risk))
     for name in ("emp", *(BOUND_STARTS if groups is None else ())):
-        risks = np.array([row[f"{name}_risk"] for row in rows])
-        out[f"{name}_violation_rate"] = float((risks > target_risk).mean())
+        pairs = [
+            (int(r[f"{name}_errors"]), int(r[f"{name}_accepted"]))
+            for r in rows
+            if r[f"{name}_accepted"] > 0
+        ]
+        out[f"{name}_nonempty"] = len(pairs)
+        out[f"{name}_errors_total"] = sum(e for e, _ in pairs)
+        out[f"{name}_accepted_total"] = sum(a for _, a in pairs)
+        out[f"{name}_reject_all_rate"] = (repeats - len(pairs)) / repeats
+        out[f"{name}_pooled_risk"] = (
+            sum(e for e, _ in pairs) / sum(a for _, a in pairs) if pairs else float("nan")
+        )
+        violations = sum(e * limit.denominator > a * limit.numerator for e, a in pairs)
+        out[f"{name}_violation_rate"] = violations / len(pairs) if pairs else float("nan")
     return out

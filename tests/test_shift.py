@@ -104,3 +104,20 @@ def test_an_earlier_bound_start_needs_fewer_labels():
     assert np.isfinite(threshold_for_risk(conf, correct, 0.01, delta=0.05, start_fraction=0.5))
     with pytest.raises(ValueError, match="start_fraction"):
         threshold_for_risk(conf, correct, 0.01, delta=0.05, start_fraction=0)
+
+
+def test_exact_one_percent_and_empty_acceptance():
+    p = np.tile([0.99, 0.01], (200, 1))
+    y = np.zeros(200, dtype=int)
+    y[np.random.default_rng(0).permutation(200)[[0, 100]]] = 1
+    res = few_label_recalibration(
+        p, y, 100, target_risk=0.01, alphas=(0.1,), route_alpha=0.1, repeats=1, seed=0
+    )
+    assert res["emp_errors_total"] == 1
+    assert res["emp_accepted_total"] == 100
+    assert res["emp_pooled_risk"] == res["emp_risk_mean"] == 0.01
+    assert res["emp_violation_rate"] == 0
+    assert res["bound_reject_all_rate"] == 1
+    assert res["bound_nonempty"] == 0
+    for suffix in ("risk_mean", "risk_p90", "violation_rate", "pooled_risk"):
+        assert np.isnan(res[f"bound_{suffix}"])

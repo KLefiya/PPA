@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold, StratifiedKFold
 
 Scheme = Literal["random", "lot", "official"]
 SCHEMES: tuple[Scheme, ...] = ("random", "lot", "official")
@@ -155,6 +155,22 @@ def check_split(split: Split, n_rows: int, lots: np.ndarray | None = None) -> No
                         f"{split.scheme}/{split.fold}: {shared.size} lots shared by {a} and {b}"
                         f" (e.g. {shared[0]})"
                     )
+
+
+def reserve_calibration(
+    split: Split, lots: np.ndarray, seed: int = 0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Split validation by lot before fitting anything, without using labels.
+
+    The protocol seed is independent of the model seed, including for ensembles.
+    """
+    check_split(split, len(lots), lots)
+    val = split.val
+    if np.unique(lots[val]).size < 2:
+        raise ValueError("need at least two validation lots")
+    splitter = GroupShuffleSplit(n_splits=1, test_size=0.5, random_state=seed)
+    dev, cal = next(splitter.split(val, groups=lots[val]))
+    return np.sort(val[dev]), np.sort(val[cal])
 
 
 def summarise(splits: Sequence[Split], y: np.ndarray, n_classes: int) -> list[dict[str, object]]:

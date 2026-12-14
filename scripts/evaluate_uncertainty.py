@@ -1,8 +1,8 @@
 """Post-hoc uncertainty evaluation of every finished CNN run (M2).
 
-For each run with ``logits.npz``: fit a temperature on one half of the validation
-logits; with it fixed, choose selective thresholds and calibrate conformal sets on
-the other half. Then report on the test slice: calibration before and after, the
+For new runs fit temperature on development and calibrate on reserved lots.
+Legacy runs reuse validation in halves for exploratory analysis.
+Report on the test slice: calibration before and after, the
 risk-coverage trade-off at fixed target error rates, conformal coverage (LAC/APS,
 marginal/per class) and three-way routing. CPU only.
 
@@ -52,10 +52,12 @@ CALIBRATION_COLUMNS = (
     "nll_raw",
     "nll_ts",
     "aurc",
-    "cov_at_1pct",
-    "risk_at_1pct",
-    "cov_at_5pct",
-    "risk_at_5pct",
+    "emp_cov_at_1pct",
+    "emp_risk_at_1pct",
+    "bound_cov_at_1pct",
+    "bound_risk_at_1pct",
+    "emp_cov_at_5pct",
+    "emp_risk_at_5pct",
 )
 CONFORMAL_COLUMNS = (
     "lac_marg_a01_cov",
@@ -92,6 +94,10 @@ FEW_LABEL_SIZES = (100, 300, 1000, 3000)
 FEW_LABEL_KEYS = (
     "labelled_mean",
     "emp_violation_rate",
+    "emp_reject_all_rate",
+    "emp_pooled_risk",
+    "bound_reject_all_rate",
+    "bound_pooled_risk",
     "bound_cov_mean",
     "bound_risk_p90",
     "bound_violation_rate",
@@ -229,13 +235,18 @@ def evaluate_run(
     labels whole lots, reported as ``fll<m>_*`` next to the random ``fl<m>_*``.
     """
     z = np.load(logits_path)
-    # Disjoint halves of validation: one fits T, the other calibrates thresholds and
-    # conformal sets with T fixed, so calibration scores stay exchangeable with test.
-    perm = np.random.default_rng(split_seed).permutation(len(z["val_y"]))
-    n_fit = len(perm) // 2
-    fit_idx, cal_idx = np.sort(perm[:n_fit]), np.sort(perm[n_fit:])
-    fit_logits, fit_y = z["val_logits"][fit_idx], z["val_y"][fit_idx]
-    val_logits, val_y = z["val_logits"][cal_idx], z["val_y"][cal_idx]
+    if "cal_logits" in z:
+        fit_logits, fit_y = z["val_logits"], z["val_y"]
+        val_logits, val_y = z["cal_logits"], z["cal_y"]
+        protocol = "reserved_lots"
+    else:
+        # Legacy runs used all of val for model selection. Diagnostic only.
+        perm = np.random.default_rng(split_seed).permutation(len(z["val_y"]))
+        mid = len(perm) // 2
+        fit_idx, cal_idx = np.sort(perm[:mid]), np.sort(perm[mid:])
+        fit_logits, fit_y = z["val_logits"][fit_idx], z["val_y"][fit_idx]
+        val_logits, val_y = z["val_logits"][cal_idx], z["val_y"][cal_idx]
+        protocol = "legacy_reused_validation"
     test_logits, test_y = z["test_logits"], z["test_y"]
     k = test_logits.shape[1]
 
@@ -261,9 +272,12 @@ def evaluate_run(
     }
 
     selective = []
+    pilot_conf = softmax(fit_logits, t).max(1)
     for target in targets:
         for delta in (None, 0.05):
-            thr = threshold_for_risk(val_conf, val_correct, target, delta=delta)
+            thr = threshold_for_risk(
+                val_conf, val_correct, target, delta=delta, pilot_conf=pilot_conf
+            )
             row = {
                 "target_risk": target,
                 "delta": delta,
@@ -271,7 +285,11 @@ def evaluate_run(
                 "test": evaluate_threshold(conf, correct, thr),
             }
             selective.append(row)
+            method = "emp" if delta is None else "bound"
+            for field, label in (("coverage", "cov"), ("risk", "risk")):
+                flat[f"{method}_{label}_at_{_pct(target)}"] = row["test"][field]
             if delta is None:
+                # Compatibility aliases for older dashboards (empirical only).
                 flat[f"cov_at_{_pct(target)}"] = row["test"]["coverage"]
                 flat[f"risk_at_{_pct(target)}"] = row["test"]["risk"]
                 flat[f"val_cov_at_{_pct(target)}"] = row["val"]["coverage"]
@@ -351,8 +369,9 @@ def evaluate_run(
                     flat[f"{prefix}{m}_{key}"] = fl[key]
 
     return {
-        "n_temperature_fit": n_fit,
-        "n_calibration": len(cal_idx),
+        "calibration_protocol": protocol,
+        "n_temperature_fit": len(fit_y),
+        "n_calibration": len(val_y),
         "flat": flat,
         "selective": selective,
         "conformal": conformal,
@@ -363,6 +382,16 @@ def evaluate_run(
         "risk_coverage_test": _curve(conf, correct),
         "risk_coverage_val": _curve(val_conf, val_correct),
     }
+
+
+def json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    return value
 
 
 def _summary(records: dict[str, list[dict[str, Any]]]) -> str:
@@ -424,11 +453,23 @@ def main(argv: list[str] | None = None) -> None:
         )
         result["run"] = run.name
         result["scheme"] = cfg["split"]["scheme"]
-        (args.out / f"{run.name}.json").write_text(json.dumps(result, indent=1))
+        (args.out / f"{run.name}.json").write_text(
+            json.dumps(json_safe(result), indent=1, allow_nan=False)
+        )
         key = f"{cfg['model']['arch']} / {cfg['loss']['name']} / {Path(cfg['data']['path']).stem}"
         if cfg.get("ensemble"):
             key += f" / ensemble of {len(cfg['ensemble']['members'])}"
-        groups[key].append({"scheme": cfg["split"]["scheme"], "metrics": result["flat"]})
+        key += f" / {result['calibration_protocol']}"
+        scheme = cfg["split"]["scheme"]
+        if scheme == "official":
+            key += (
+                " / fixed official split, across seeds"
+                if not cfg.get("ensemble")
+                else " / fixed official split"
+            )
+        elif not cfg.get("ensemble"):
+            key += f" / seed {cfg.get('seed', 0)}, across folds"
+        groups[key].append({"scheme": scheme, "metrics": result["flat"]})
         f = result["flat"]
         log.info(
             "%s: T=%.2f ECE %.4f->%.4f, coverage@1%% %.3f (risk %.4f), LAC a=0.1 coverage %.3f",

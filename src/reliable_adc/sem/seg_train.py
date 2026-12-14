@@ -139,7 +139,7 @@ def train_unet(cfg: dict[str, Any]) -> Path:
     labels = arrays.label[fold.test]
     has = true.reshape(len(true), -1).any(1)
     scores = np.array([dice_iou(p, t) for p, t in zip(pred, true, strict=True)])
-    empty_pred = ~pred.reshape(len(pred), -1).any(1)
+    empty_pred = np.asarray(~pred.reshape(len(pred), -1).any(1))
     metrics = {
         "dice_mean_defect_images": float(scores[has, 0].mean()),
         "iou_mean_defect_images": float(scores[has, 1].mean()),

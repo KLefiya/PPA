@@ -149,6 +149,21 @@ def test_train_end_to_end_with_resume(tmp_path: Path, monkeypatch):
     summary = _script("summarise_cnn")
     summary.main([str(tmp_path / "runs")])
 
+    reserved = train(
+        load_config(
+            ROOT / "configs" / "cnn" / "base.yaml", [*overrides, "split.reserve_calibration=true"]
+        )
+    )
+    assert reserved != out
+    with np.load(reserved / "logits.npz") as z, np.load(data) as d:
+        parts = [z[f"{k}_index"] for k in ("train", "val", "cal", "test")]
+        np.testing.assert_array_equal(np.sort(np.concatenate(parts)), np.arange(len(d["lot"])))
+        for i, a in enumerate(parts):
+            for b in parts[:i]:
+                assert not np.intersect1d(d["lot"][a], d["lot"][b]).size
+        assert z["cal_logits"].shape == (len(z["cal_index"]), 9)
+        np.testing.assert_array_equal(z["cal_y"], d["y"][z["cal_index"]])
+
 
 def test_summary_separates_resize_variants(tmp_path: Path, capsys):
     for name, data in (("a", "wm811k_pad64.npz"), ("b", "wm811k_stretch64.npz")):

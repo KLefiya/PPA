@@ -61,6 +61,7 @@ def threshold_for_risk(
     min_accepted: int | None = None,
     start_fraction: float = 0.25,
     n_tests: int = 50,
+    pilot_conf: np.ndarray | None = None,
 ) -> float:
     """Lowest confidence threshold whose selective risk stays within ``target_risk``.
 
@@ -69,30 +70,31 @@ def threshold_for_risk(
     plug-in rule.
 
     ``delta`` set: fixed-sequence testing (Learn-then-Test, Angelopoulos et al.,
-    2021). About ``n_tests`` thresholds, evenly spaced in the number of samples
-    they accept, are tested from the strictest down, starting at ``min_accepted``
-    accepted samples. By default that is the size at which an error-free set has an
-    upper bound of ``start_fraction`` times the target (a quarter), so the first
-    test has power; a larger fraction starts earlier and needs fewer labels, but
-    the first test then fails on fewer errors. Any fixed start is valid. A
-    threshold passes when the one-sided Clopper-Pearson upper bound on its error
-    rate (level ``1 - delta``) is within the target, and the scan stops at the first
-    failure. The grid depends only on the confidences. Conditional on
-    the confidences, the probability of returning a threshold whose true selective
-    risk exceeds the target is at most ``delta``, for i.i.d. calibration and test
-    data. The search over thresholds is accounted for; distribution shift is not.
+    2021). An independent development pilot chooses an ordered grid.
+    Without pilot_conf, reserve 15% for that purpose. min_accepted is
+    the planned initial count on the remaining sample. Test those rows using
+    one-sided Clopper-Pearson bounds, stopping on the first failure. Under
+    i.i.d. sampling with a frozen model this controls the probability of
+    choosing a rule with excessive population risk at delta given the pilot.
+    No such claim is made for dependent wafers, shift or validation reuse.
 
     Returns ``inf`` (reject everything) when no threshold qualifies.
     """
     conf = np.asarray(conf, dtype=np.float64)
-    cov, risk = risk_coverage(conf, correct)
-    if len(cov) == 0:
+    if conf.ndim != 1 or np.shape(correct) != conf.shape or not np.isfinite(conf).all():
+        raise ValueError("need aligned finite confidence scores and correctness")
+    if not 0 <= target_risk < 1:
+        raise ValueError("target_risk must be in [0, 1)")
+    if len(conf) == 0:
         return float("inf")
-    thresholds = np.sort(np.unique(conf))[::-1]
     if delta is None:
+        _, risk = risk_coverage(conf, correct)
+        thresholds = np.unique(conf)[::-1]
         ok = np.flatnonzero(risk <= target_risk + 1e-12)
         return float(thresholds[ok[-1]]) if len(ok) else float("inf")
 
+    if not 0 < delta < 1 or n_tests < 1:
+        raise ValueError("invalid delta or n_tests")
     if target_risk <= 0:
         return float("inf")  # no finite sample certifies zero population risk
     if min_accepted is None:
@@ -100,15 +102,27 @@ def threshold_for_risk(
         if not 0 < start_fraction <= 1:
             raise ValueError(f"start_fraction must be in (0, 1], got {start_fraction}")
         min_accepted = int(np.ceil(np.log(delta) / np.log1p(-target_risk * start_fraction)))
-    accepted = np.rint(cov * len(conf)).astype(int)
-    if accepted[-1] < min_accepted:
+    if min_accepted < 1:
+        raise ValueError("min_accepted must be positive")
+    if pilot_conf is None:
+        n_pilot = max(1, int(len(conf) * 0.15))
+        perm = np.random.default_rng(0).permutation(len(conf))
+        pilot_conf, check = conf[perm[:n_pilot]], perm[n_pilot:]
+    else:
+        if pilot_conf.ndim != 1 or not len(pilot_conf) or not np.isfinite(pilot_conf).all():
+            raise ValueError("need finite pilot scores")
+        check = np.arange(len(conf))
+    n = len(check)
+    if n < min_accepted:
         return float("inf")
-    bound = _risk_upper_bound(np.rint(risk * accepted), accepted, delta)
-    # first threshold accepting at least each grid count, strictest first
-    counts = np.linspace(min_accepted, accepted[-1], n_tests)
-    grid = np.unique(np.searchsorted(accepted, counts))
+    q = np.linspace(1 - min_accepted / n, 0, n_tests)
+    thresholds = np.unique(np.quantile(pilot_conf, q))[::-1]
+    order = check[np.argsort(-conf[check])]
+    accepted = np.searchsorted(-conf[order], -thresholds, side="right")
+    cumulative = np.r_[0, np.cumsum(~np.asarray(correct, dtype=bool)[order])]
+    bound = _risk_upper_bound(cumulative[accepted], accepted, delta)
     chosen = float("inf")
-    for i in grid:
+    for i in range(len(thresholds)):
         if bound[i] > target_risk:
             break
         chosen = float(thresholds[i])
@@ -126,5 +140,6 @@ def evaluate_threshold(conf: np.ndarray, correct: np.ndarray, threshold: float) 
         "n": len(conf),
         "n_accepted": n_acc,
         "coverage": n_acc / len(conf) if len(conf) else float("nan"),
-        "risk": float(1.0 - correct[accept].mean()) if n_acc else float("nan"),
+        "n_errors": int((~correct[accept]).sum()),
+        "risk": float((~correct[accept]).mean()) if n_acc else float("nan"),
     }
