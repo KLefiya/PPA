@@ -7,6 +7,8 @@ Usage:
 The temperature is fitted exactly as the reliability layer fits it (first stratified
 half of the validation slice), so the deployed probabilities are the calibrated ones
 the routing thresholds were chosen on. ``--temperature 1`` exports raw softmax.
+The graph also outputs the penultimate embedding (``features``) for the novelty
+gate; ``--no-features`` leaves it out.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("run", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--temperature", type=float, default=None, help="default: fit on validation")
+    ap.add_argument("--no-features", action="store_true", help="export probabilities only")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
@@ -47,7 +50,7 @@ def main(argv: list[str] | None = None) -> None:
             half_t, _ = split_validation(z["val_y"])
             temperature = fit_temperature(z["val_logits"][half_t], z["val_y"][half_t])
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    export_onnx(DeployModel(model, size, temperature), args.out)
+    export_onnx(DeployModel(model, size, temperature, with_features=not args.no_features), args.out)
     meta = {
         "run": str(args.run),
         "arch": cfg["model"]["arch"],
@@ -55,6 +58,7 @@ def main(argv: list[str] | None = None) -> None:
         "temperature": float(temperature),
         "classes": list(CLASS_NAMES),
         "input": "uint8 [N, 256, 256], border-cropped and INTER_AREA-resized",
+        "outputs": ["proba"] if args.no_features else ["proba", "features"],
     }
     args.out.with_suffix(".json").write_text(json.dumps(meta, indent=2))
     log.info("exported %s (T=%.3f) -> %s", cfg["model"]["arch"], temperature, args.out)

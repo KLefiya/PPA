@@ -11,7 +11,8 @@ images. Static quantization calibrates on ``--n-calib`` of the run's training
 images. For FP32 and each INT8 mode (dynamic, static, static_safe) the script reports test accuracy,
 macro-F1, ECE, agreement with FP32, selective risk at the ``--target`` with the FP32
 threshold reused and refitted, file size, and single-thread latency per batch size.
-Writes ``quant.json`` and ``quant.md``; the INT8 models go next to the FP32 one.
+Writes ``quant.json`` and ``quant.md``; the INT8 models go next to the FP32 one,
+each with a copy of its ``.json`` sidecar.
 """
 
 from __future__ import annotations
@@ -48,9 +49,11 @@ def evaluate(
 
     paths = {"fp32": model}
     for mode in MODES:
-        paths[f"int8_{mode}"] = quantize(
-            model, model.with_name(f"{model.stem}.int8_{mode}.onnx"), mode, calib
-        )
+        out = model.with_name(f"{model.stem}.int8_{mode}.onnx")
+        paths[f"int8_{mode}"] = quantize(model, out, mode, calib)
+        # same run, temperature and outputs: downstream tools (the gate builder)
+        # read the sidecar of whichever model file they are given
+        out.with_suffix(".json").write_text(json.dumps({**meta, "quantization": mode}, indent=2))
     probas = {
         k: (predict(p, x[val_i], threads), predict(p, x[test_i], threads)) for k, p in paths.items()
     }

@@ -15,7 +15,7 @@ set(ONNXRUNTIME_DIR "" CACHE PATH "Root of an ONNX Runtime release (include/ and
 find_path(ORT_INCLUDE onnxruntime_cxx_api.h HINTS ${ONNXRUNTIME_DIR}/include REQUIRED)
 find_library(ORT_LIB onnxruntime HINTS ${ONNXRUNTIME_DIR}/lib REQUIRED)
 
-add_library(semcore src/preprocess.cpp src/classical.cpp src/classifier.cpp)
+add_library(semcore src/preprocess.cpp src/classical.cpp src/classifier.cpp src/gate.cpp)
 target_include_directories(semcore PUBLIC include ${ORT_INCLUDE})
 target_link_libraries(semcore PUBLIC ${OpenCV_LIBS} ${ORT_LIB})
 target_compile_options(semcore PRIVATE -Wall -Wextra -Wpedantic)

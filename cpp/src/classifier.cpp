@@ -8,6 +8,21 @@
 
 namespace sem {
 
+namespace {
+
+// [n, m] float tensor -> n rows of m values
+std::vector<std::vector<float>> rows(const Ort::Value& v, int64_t n) {
+  const auto shape = v.GetTensorTypeAndShapeInfo().GetShape();
+  if (shape.size() != 2 || shape[0] != n) throw std::runtime_error("expected an [N, M] output");
+  const float* p = v.GetTensorData<float>();
+  const size_t m = static_cast<size_t>(shape[1]);
+  std::vector<std::vector<float>> out(static_cast<size_t>(n));
+  for (size_t i = 0; i < out.size(); ++i) out[i].assign(p + i * m, p + (i + 1) * m);
+  return out;
+}
+
+}  // namespace
+
 Classifier::Classifier(const std::string& modelPath, int threads)
     : env_(ORT_LOGGING_LEVEL_WARNING, "sem_infer") {
   Ort::SessionOptions opts;
@@ -17,12 +32,21 @@ Classifier::Classifier(const std::string& modelPath, int threads)
   Ort::AllocatorWithDefaultOptions alloc;
   inputName_ = session_.GetInputNameAllocated(0, alloc).get();
   outputName_ = session_.GetOutputNameAllocated(0, alloc).get();
+  for (size_t i = 1; i < session_.GetOutputCount(); ++i) {
+    const std::string name = session_.GetOutputNameAllocated(i, alloc).get();
+    if (name == "features") featureName_ = name;
+  }
   const auto shape = session_.GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
   if (shape.size() != 2 || shape[1] <= 0) throw std::runtime_error("expected output shape [N, K]");
   numClasses_ = static_cast<int>(shape[1]);
 }
 
 std::vector<std::vector<float>> Classifier::predict(const std::vector<cv::Mat>& images) {
+  return run(images, false).proba;
+}
+
+Outputs Classifier::run(const std::vector<cv::Mat>& images, bool withFeatures) {
+  if (withFeatures && !hasFeatures()) throw std::runtime_error("model has no 'features' output; re-export it");
   const int64_t n = static_cast<int64_t>(images.size());
   std::vector<uint8_t> buffer(static_cast<size_t>(n) * kCacheSize * kCacheSize);
   for (int64_t i = 0; i < n; ++i) {
@@ -36,13 +60,12 @@ std::vector<std::vector<float>> Classifier::predict(const std::vector<cv::Mat>& 
   Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
   Ort::Value input = Ort::Value::CreateTensor<uint8_t>(mem, buffer.data(), buffer.size(), dims.data(), dims.size());
   const char* in[] = {inputName_.c_str()};
-  const char* out[] = {outputName_.c_str()};
-  auto result = session_.Run(Ort::RunOptions{nullptr}, in, &input, 1, out, 1);
-  const float* p = result[0].GetTensorData<float>();
-  std::vector<std::vector<float>> probs(static_cast<size_t>(n), std::vector<float>(static_cast<size_t>(numClasses_)));
-  for (int64_t i = 0; i < n; ++i)
-    for (int k = 0; k < numClasses_; ++k) probs[static_cast<size_t>(i)][static_cast<size_t>(k)] = p[i * numClasses_ + k];
-  return probs;
+  const char* out[] = {outputName_.c_str(), featureName_.c_str()};
+  auto result = session_.Run(Ort::RunOptions{nullptr}, in, &input, 1, out, withFeatures ? 2 : 1);
+  Outputs o;
+  o.proba = rows(result[0], n);
+  if (withFeatures) o.features = rows(result[1], n);
+  return o;
 }
 
 }  // namespace sem
