@@ -8,7 +8,7 @@ Usage:
 Each ``NAME=MODEL.onnx`` is an export from ``scripts/export_sem_onnx.py``; its
 ``.json`` names the run, whose ``logits.npz`` gives the fold's validation and test
 images. Static quantization calibrates on ``--n-calib`` of the run's training
-images. For FP32, dynamic and static INT8 the script reports test accuracy,
+images. For FP32 and each INT8 mode (dynamic, static, static_safe) the script reports test accuracy,
 macro-F1, ECE, agreement with FP32, selective risk at the ``--target`` with the FP32
 threshold reused and refitted, file size, and single-thread latency per batch size.
 Writes ``quant.json`` and ``quant.md``; the INT8 models go next to the FP32 one.

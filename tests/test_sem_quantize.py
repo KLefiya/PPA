@@ -90,13 +90,31 @@ def test_quantize_script_on_a_trained_run(tmp_path):
         ]
     )
     res = json.loads((out / "quant.json").read_text())["r18"]["variants"]
-    assert set(res) == {"fp32", "int8_dynamic", "int8_static"}
+    assert set(res) == {"fp32", "int8_dynamic", "int8_static", "int8_static_safe"}
     assert res["fp32"]["argmax_agreement"] == 1.0
-    for v in ("int8_dynamic", "int8_static"):
+    for v in ("int8_dynamic", "int8_static", "int8_static_safe"):
         assert (tmp_path / "deploy" / f"r18.{v}.onnx").exists()
         assert 0.0 <= res[v]["argmax_agreement"] <= 1.0
         assert res[v]["latency_1thread"]["4"]["images_per_s"] > 0
     # static quantizes the convolutions; dynamic only the linear head of a CNN
     assert res["int8_static"]["size_mb"] < 0.5 * res["fp32"]["size_mb"]
     assert res["int8_dynamic"]["size_mb"] > 0.9 * res["fp32"]["size_mb"]
-    assert "int8_static" in (out / "quant.md").read_text()
+    assert "int8_static_safe" in (out / "quant.md").read_text()
+    _assert_boundaries_float(onnx_path, tmp_path / "deploy" / "r18.int8_static_safe.onnx")
+
+
+def _assert_boundaries_float(fp32: Path, safe: Path) -> None:
+    """The stem conv and the logit layer of the safe model read float weights."""
+    import onnx
+
+    from reliable_adc.sem.quantize import boundary_nodes
+
+    names = boundary_nodes(fp32)
+    assert len(names) == 2
+    graph = onnx.load(str(safe)).graph
+    dequantized = {n.output[0] for n in graph.node if n.op_type == "DequantizeLinear"}
+    by_name = {n.name: n for n in graph.node}
+    for name in names:
+        assert not set(by_name[name].input) & dequantized, name
+    quantized = [n for n in graph.node if n.op_type == "Conv" and set(n.input) & dequantized]
+    assert quantized, "the convolutions between stem and head are still int8"

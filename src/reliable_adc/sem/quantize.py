@@ -7,6 +7,12 @@ Two ONNX Runtime recipes are compared with the FP32 export:
   stay in float, so for a CNN this touches only the classifier head.
 * **static**: QDQ format, per-channel int8 weights and activation ranges fixed from
   calibration images (training images only, so the test fold stays untouched).
+* **static_safe**: static, but the first convolution and the final linear layer stay
+  in float and activation ranges use the 99.999th percentile instead of min/max.
+  The stem sees the raw image range and the head writes the logits that the
+  confidence threshold reads, so these two layers carry most of the quantization
+  error that matters for routing; percentile ranges stop a few outlier activations
+  from stretching the int8 grid.
 
 Only Conv, MatMul and Gemm are quantized (static). The resize, normalisation, temperature
 and softmax at the ends of the graph stay in float, so calibrated probabilities keep
@@ -32,7 +38,8 @@ QUANT_OPS = ["Conv", "MatMul", "Gemm"]
 # has no CPU kernel in ONNX Runtime 1.18 (the oldest
 # release the deploy extra allows) and is slow where it exists.
 DYNAMIC_OPS = ["MatMul", "Gemm"]
-MODES = ("dynamic", "static")
+MODES = ("dynamic", "static", "static_safe")
+PERCENTILE = 99.999
 
 
 class _Reader:
@@ -83,29 +90,55 @@ def _strip_value_info(fp32: Path, tmp: Path) -> Path:
     return tmp
 
 
+def boundary_nodes(path: Path) -> list[str]:
+    """Names of the first and last quantizable nodes of ``path`` in graph order.
+
+    For a CNN classifier these are the stem convolution and the logit layer.
+    """
+    import onnx
+
+    nodes = [n for n in onnx.load(str(path)).graph.node if n.op_type in QUANT_OPS]
+    if not nodes:
+        return []
+    names = [nodes[0].name, nodes[-1].name]
+    if not all(names):
+        raise ValueError("quantizable nodes must be named to be excluded")
+    return list(dict.fromkeys(names))
+
+
 def _quantize(src: Path, out: Path, mode: str, calibration: np.ndarray | None) -> None:
-    from onnxruntime.quantization import QuantFormat, QuantType, quantize_dynamic, quantize_static
+    from onnxruntime.quantization import (
+        CalibrationMethod,
+        QuantFormat,
+        QuantType,
+        quantize_dynamic,
+        quantize_static,
+    )
 
     if mode == "dynamic":
         quantize_dynamic(
             str(src), str(out), weight_type=QuantType.QInt8, op_types_to_quantize=DYNAMIC_OPS
         )
-    elif mode == "static":
-        if calibration is None or len(calibration) == 0:
-            raise ValueError("static quantization needs calibration images")
-        name = _session(src, 1).get_inputs()[0].name
-        quantize_static(
-            str(src),
-            str(out),
-            _Reader(name, calibration),
-            quant_format=QuantFormat.QDQ,
-            per_channel=True,
-            activation_type=QuantType.QInt8,
-            weight_type=QuantType.QInt8,
-            op_types_to_quantize=QUANT_OPS,
-        )
-    else:
+        return
+    if mode not in ("static", "static_safe"):
         raise ValueError(f"unknown mode {mode!r}; expected one of {MODES}")
+    if calibration is None or len(calibration) == 0:
+        raise ValueError("static quantization needs calibration images")
+    name = _session(src, 1).get_inputs()[0].name
+    safe = mode == "static_safe"
+    quantize_static(
+        str(src),
+        str(out),
+        _Reader(name, calibration),
+        quant_format=QuantFormat.QDQ,
+        per_channel=True,
+        activation_type=QuantType.QInt8,
+        weight_type=QuantType.QInt8,
+        op_types_to_quantize=QUANT_OPS,
+        nodes_to_exclude=boundary_nodes(src) if safe else None,
+        calibrate_method=CalibrationMethod.Percentile if safe else CalibrationMethod.MinMax,
+        extra_options={"CalibPercentile": PERCENTILE} if safe else None,
+    )
 
 
 def predict(path: Path, images: np.ndarray, threads: int = 4, batch: int = 32) -> np.ndarray:
