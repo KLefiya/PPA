@@ -7,7 +7,9 @@ probabilities stay calibrated under lot shift, how many wafers can be classified
 automatically at a fixed purity with the rest routed to engineers, and whether
 unseen defect patterns can be flagged instead of forced into a known class.
 
-> Status: early development (milestone M1: data pipeline, splits, baselines).
+> [Fixed-budget review study](docs/lot_review.md) · Historical predictions show
+> clustered errors, but random first-error probes reach few additional errors.
+> The linked-lot protocol separates model selection, calibration and evaluation.
 
 ## Research questions
 

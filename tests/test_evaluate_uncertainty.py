@@ -84,6 +84,10 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     ]
     res = json.loads((out / "lot_f0_ce_s0.json").read_text())
     flat = res["flat"]
+    assert res["calibration_protocol"] == "legacy_reused_validation"
+    assert flat["emp_risk_at_1pct"] == flat["risk_at_1pct"]
+    assert "bound_risk_at_1pct" in flat
+    assert res["few_label"][0]["bound_risk_mean"] is None
     # T is fitted on one half of validation, thresholds and sets on the other
     assert res["n_temperature_fit"] + res["n_calibration"] == 4000
     assert all(row["val"]["n"] == res["n_calibration"] for row in res["selective"])
@@ -136,3 +140,27 @@ def test_evaluate_uncertainty_end_to_end(tmp_path: Path):
     assert "| lot | 2 |" in summary and "| official | 1 |" in summary
     # ensembles get their own section instead of joining the single models
     assert "## resnet18 / ce / wm811k_pad64 / ensemble of 5" in summary
+
+
+def test_heldout_uses_separate_calibration(tmp_path):
+    _fake_run(tmp_path, "new", "lot", 4)
+    path = tmp_path / "new" / "logits.npz"
+    with np.load(path) as z:
+        fields = dict(z)
+    for name in ("y", "logits"):
+        fields[f"cal_{name}"] = fields[f"val_{name}"][1300:]
+        fields[f"val_{name}"] = fields[f"val_{name}"][:1300]
+    np.savez(path, **fields)
+    driver = _script("evaluate_uncertainty")
+    res = driver.evaluate_run(
+        path,
+        targets=(0.01,),
+        alphas=(0.01, 0.1),
+        route_alpha=0.01,
+        max_assist=3,
+        few_label_repeats=1,
+    )
+    assert res["calibration_protocol"] == "reserved_lots"
+    assert res["n_calibration"] == 2700 and res["n_temperature_fit"] == 1300
+    assert all(row["val"]["n"] == 2700 for row in res["selective"])
+    json.dumps(driver.json_safe(res), allow_nan=False)

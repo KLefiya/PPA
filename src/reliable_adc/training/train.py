@@ -30,7 +30,7 @@ from reliable_adc.data.processed import WaferArrays
 from reliable_adc.data.wm811k import CLASSES
 from reliable_adc.metrics import classification_report, lot_bootstrap_ci, macro_f1
 from reliable_adc.models import build_model
-from reliable_adc.splits import fingerprint, load_splits
+from reliable_adc.splits import fingerprint, load_splits, reserve_calibration
 from reliable_adc.training.data import DeviceBatcher, one_hot, random_dihedral
 from reliable_adc.training.losses import build_loss
 from reliable_adc.utils.seed import seed_everything
@@ -42,7 +42,8 @@ def run_name(cfg: dict[str, Any]) -> str:
     if cfg["output"].get("name"):
         return str(cfg["output"]["name"])
     s = cfg["split"]
-    return f"{s['scheme']}_f{s['fold']}_{cfg['loss']['name']}_s{cfg['seed']}"
+    tag = "_heldout" if s.get("reserve_calibration") else ""
+    return f"{s['scheme']}_f{s['fold']}_{cfg['loss']['name']}{tag}_s{cfg['seed']}"
 
 
 def resolve_device(name: str) -> torch.device:
@@ -111,6 +112,9 @@ def _restore_scaler(scaler: torch.amp.GradScaler, saved: dict) -> None:
 def train(cfg: dict[str, Any]) -> Path:
     """Train according to ``cfg`` and return the run directory."""
     out = Path(cfg["output"]["root"]) / run_name(cfg)
+    heldout = bool(cfg["split"].get("reserve_calibration"))
+    if heldout and cfg["output"].get("name"):
+        out = out.with_name(out.name + "_heldout")
     if (out / "done.json").exists():
         log.info("%s already finished; skipping", out)
         return out
@@ -128,10 +132,22 @@ def train(cfg: dict[str, Any]) -> Path:
         fingerprint(arrays.source_index),
     )
     split = splits[int(cfg["split"]["fold"])]
+    groups = arrays.lot
+    cal: np.ndarray | None
+    if cfg["data"].get("component_path"):
+        if not heldout:
+            raise ValueError("component splits require reserved calibration")
+        with np.load(cfg["data"]["component_path"]) as z:
+            if str(z["fingerprint"]) != fingerprint(arrays.source_index):
+                raise ValueError("component rows do not match the training arrays")
+            groups = z["components"]
+        dev, cal = reserve_calibration(split, arrays.lot, components=groups)
+    else:
+        dev, cal = reserve_calibration(split, arrays.lot) if heldout else (split.val, None)
     k = len(CLASSES)
     bs = int(tcfg["batch_size"])
     train_b = DeviceBatcher(arrays.x, arrays.y, split.train, bs, device)
-    val_b = DeviceBatcher(arrays.x, arrays.y, split.val, 2 * bs, device)
+    val_b = DeviceBatcher(arrays.x, arrays.y, dev, 2 * bs, device)
     test_b = DeviceBatcher(arrays.x, arrays.y, split.test, 2 * bs, device)
     log.info("device %s | train %d val %d test %d", device, len(train_b), len(val_b), len(test_b))
 
@@ -223,11 +239,22 @@ def train(cfg: dict[str, Any]) -> Path:
     val_logits = predict_logits(model, val_b, amp)
     test_logits = predict_logits(model, test_b, amp)
     y_test = test_b.y.cpu().numpy()
+    extra = {}
+    if cal is not None:
+        cal_b = DeviceBatcher(arrays.x, arrays.y, cal, 2 * bs, device)
+        extra = {
+            "cal_logits": predict_logits(model, cal_b, amp),
+            "cal_y": arrays.y[cal],
+            "cal_index": cal,
+        }
     np.savez_compressed(
         out / "logits.npz",
         val_logits=val_logits,
         val_y=val_b.y.cpu().numpy(),
-        val_index=split.val,
+        val_index=dev,
+        train_index=split.train,
+        fingerprint=np.asarray(fingerprint(arrays.source_index)),
+        **extra,
         test_logits=test_logits,
         test_y=y_test,
         test_index=split.test,
@@ -236,7 +263,7 @@ def train(cfg: dict[str, Any]) -> Path:
     report = classification_report(y_test, proba, CLASSES)
     pred = proba.argmax(1)
     _, lo, hi = lot_bootstrap_ci(
-        lambda idx: macro_f1(y_test[idx], pred[idx], k), arrays.lot[split.test], seed=0
+        lambda idx: macro_f1(y_test[idx], pred[idx], k), groups[split.test], seed=0
     )
     report["macro_f1_ci95"] = [lo, hi]
     report["best_val_macro_f1"] = best_f1

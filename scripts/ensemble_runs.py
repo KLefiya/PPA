@@ -24,7 +24,16 @@ import yaml
 from reliable_adc.uncertainty.ensemble import mean_proba_logits, member_disagreement, split_seed
 
 log = logging.getLogger("ensemble_runs")
-SHARED = ("val_y", "val_index", "test_y", "test_index")
+SHARED = (
+    "val_y",
+    "val_index",
+    "test_y",
+    "test_index",
+    "train_index",
+    "fingerprint",
+    "cal_y",
+    "cal_index",
+)
 
 
 def build_ensembles(root: Path, min_members: int = 2) -> list[Path]:
@@ -43,12 +52,15 @@ def build_ensembles(root: Path, min_members: int = 2) -> list[Path]:
         members.sort()
         zs = [np.load(run / "logits.npz") for _, run in members]
         for key in SHARED:
-            if key in zs[0] and not all(np.array_equal(z[key], zs[0][key]) for z in zs[1:]):
+            if any(key in z for z in zs) and (
+                not all(key in z for z in zs)
+                or not all(np.array_equal(z[key], zs[0][key]) for z in zs[1:])
+            ):
                 raise ValueError(f"{base}: members disagree on {key}; not the same split")
         out = root / f"{base}_ens{len(members)}"
         out.mkdir(exist_ok=True)
         payload: dict[str, Any] = {key: zs[0][key] for key in SHARED if key in zs[0]}
-        for part in ("val", "test"):
+        for part in ("val", "cal", "test") if "cal_index" in payload else ("val", "test"):
             logits = [z[f"{part}_logits"] for z in zs]
             payload[f"{part}_logits"] = mean_proba_logits(logits).astype(np.float32)
             payload[f"{part}_disagreement"] = member_disagreement(logits).astype(np.float32)

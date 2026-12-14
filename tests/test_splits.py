@@ -13,10 +13,26 @@ from reliable_adc.splits import (
     load_splits,
     make_splits,
     official_split,
+    reserve_calibration,
     save_splits,
 )
 
 N_LOTS, PER_LOT, N_CLASSES = 60, 20, 4
+
+
+def test_reserved_lots_keep_linked_groups_and_fail_closed():
+    lots = np.repeat(np.arange(8), 2)
+    components = np.repeat(np.array([0, 1, 2, 2, 3, 4, 5, 6]), 2)
+    s = Split("lot", 0, np.arange(4), np.arange(4, 12), np.arange(12, 16))
+    dev, cal = reserve_calibration(s, lots, components=components)
+    assert not np.intersect1d(components[dev], components[cal]).size
+    np.testing.assert_array_equal(np.sort(np.r_[dev, cal]), s.val)
+    components[0] = 2
+    with pytest.raises(ValueError, match="one lot"):
+        reserve_calibration(s, lots, components=components)
+    components[1] = 2
+    with pytest.raises(ValueError, match="lots shared"):
+        reserve_calibration(s, lots, components=components)
 
 
 @pytest.fixture

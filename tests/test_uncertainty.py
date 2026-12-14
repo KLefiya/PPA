@@ -126,6 +126,15 @@ def test_conformal_quantile_finite_sample_rank():
     assert conformal_quantile(np.array([]), 0.1) == float("inf")
 
 
+def test_bound_uses_external_pilot_grid():
+    scores = np.linspace(0.75, 1, 1500)
+    thr = threshold_for_risk(
+        scores, np.ones(1500, bool), 0.01, delta=0.05, pilot_conf=np.array([0.73, 0.8])
+    )
+    assert thr == 0.73
+    assert not np.any(scores == thr)
+
+
 def test_aps_scores_are_cumulative_mass_in_rank_order():
     p = np.array([[0.1, 0.6, 0.3]])
     np.testing.assert_allclose(score_matrix(p, "aps"), [[1.0, 0.6, 0.9]])
