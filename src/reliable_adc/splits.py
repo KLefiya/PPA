@@ -158,13 +158,21 @@ def check_split(split: Split, n_rows: int, lots: np.ndarray | None = None) -> No
 
 
 def reserve_calibration(
-    split: Split, lots: np.ndarray, seed: int = 0
+    split: Split, lots: np.ndarray, seed: int = 0, *, components: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Split validation by lot before fitting anything, without using labels.
 
     The protocol seed is independent of the model seed, including for ensembles.
     """
     check_split(split, len(lots), lots)
+    if components is not None:
+        if components.shape != lots.shape or components.dtype.kind not in "iu":
+            raise ValueError("expected one integer component per row")
+        _, first, codes = np.unique(lots, return_index=True, return_inverse=True)
+        if not np.array_equal(components, components[first[codes]]):
+            raise ValueError("one lot spans multiple components")
+        check_split(split, len(lots), components)
+        lots = components
     val = split.val
     if np.unique(lots[val]).size < 2:
         raise ValueError("need at least two validation lots")

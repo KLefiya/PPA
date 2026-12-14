@@ -132,7 +132,18 @@ def train(cfg: dict[str, Any]) -> Path:
         fingerprint(arrays.source_index),
     )
     split = splits[int(cfg["split"]["fold"])]
-    dev, cal = reserve_calibration(split, arrays.lot) if heldout else (split.val, None)
+    groups = arrays.lot
+    cal: np.ndarray | None
+    if cfg["data"].get("component_path"):
+        if not heldout:
+            raise ValueError("component splits require reserved calibration")
+        with np.load(cfg["data"]["component_path"]) as z:
+            if str(z["fingerprint"]) != fingerprint(arrays.source_index):
+                raise ValueError("component rows do not match the training arrays")
+            groups = z["components"]
+        dev, cal = reserve_calibration(split, arrays.lot, components=groups)
+    else:
+        dev, cal = reserve_calibration(split, arrays.lot) if heldout else (split.val, None)
     k = len(CLASSES)
     bs = int(tcfg["batch_size"])
     train_b = DeviceBatcher(arrays.x, arrays.y, split.train, bs, device)
@@ -252,7 +263,7 @@ def train(cfg: dict[str, Any]) -> Path:
     report = classification_report(y_test, proba, CLASSES)
     pred = proba.argmax(1)
     _, lo, hi = lot_bootstrap_ci(
-        lambda idx: macro_f1(y_test[idx], pred[idx], k), arrays.lot[split.test], seed=0
+        lambda idx: macro_f1(y_test[idx], pred[idx], k), groups[split.test], seed=0
     )
     report["macro_f1_ci95"] = [lo, hi]
     report["best_val_macro_f1"] = best_f1

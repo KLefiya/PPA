@@ -45,12 +45,12 @@ def randomise(
     """
     if len(errors) == 0 or len(lots) != len(errors) or len(strata) != len(errors) or repeats < 1:
         raise ValueError("invalid inputs to permutation test")
-    _, g = np.unique(lots, return_inverse=True)
+    lot_ids, g = np.unique(lots, return_inverse=True)
     _, s, sizes = np.unique(strata, axis=0, return_inverse=True, return_counts=True)
     s = s.reshape(-1)
     errors = np.asarray(errors, dtype=bool)
     groups = np.split(s.argsort(kind="stable"), sizes.cumsum()[:-1])
-    total = int(g.max()) + 1
+    total = len(lot_ids)
     observed = np.bincount(g[errors], minlength=total)
     fixed = observed.copy()
     active = []

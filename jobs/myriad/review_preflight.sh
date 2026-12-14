@@ -22,6 +22,9 @@ if [[ "${1:-}" == diagnostic ]]; then
 elif [[ "${1:-}" == transfer ]]; then
     python -u scripts/diagnose_transfer.py --root "$HOME/PPA" --audit "$2" \
         --out "runs/transfer_$SLURM_JOB_ID.json"
+elif [[ "${1:-}" == prepare ]]; then
+    python -u scripts/prepare_review_folds.py --audit "$2" \
+        --data "$HOME/PPA/data/processed/wm811k_pad64.npz" --out "runs/folds_$SLURM_JOB_ID"
 elif [[ "${1:-}" == check ]]; then
     ruff check src scripts tests
     ruff format --check src scripts tests

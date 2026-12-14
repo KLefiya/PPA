@@ -149,11 +149,18 @@ def test_train_end_to_end_with_resume(tmp_path: Path, monkeypatch):
     summary = _script("summarise_cnn")
     summary.main([str(tmp_path / "runs")])
 
-    reserved = train(
-        load_config(
-            ROOT / "configs" / "cnn" / "base.yaml", [*overrides, "split.reserve_calibration=true"]
-        )
+    group_file = tmp_path / "components.npz"
+    with np.load(data) as d:
+        _, components = np.unique(d["lot"], return_inverse=True)
+    reserved_cfg = load_config(
+        ROOT / "configs" / "cnn" / "base.yaml",
+        [*overrides, "split.reserve_calibration=true", f"data.component_path={group_file}"],
     )
+    np.savez(group_file, components=components, fingerprint="wrong")
+    with pytest.raises(ValueError, match="component rows"):
+        train(reserved_cfg)
+    np.savez(group_file, components=components, fingerprint=logits["fingerprint"])
+    reserved = train(reserved_cfg)
     assert reserved != out
     with np.load(reserved / "logits.npz") as z, np.load(data) as d:
         parts = [z[f"{k}_index"] for k in ("train", "val", "cal", "test")]
